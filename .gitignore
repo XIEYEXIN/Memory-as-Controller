@@ -10,3 +10,11 @@ logs/
 *.log
 *.gz
 *.safetensors
+
+data/
+weights/
+memory/
+temp_images/
+*.pt
+*.pth
+*.bin
