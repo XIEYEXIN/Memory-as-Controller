@@ -15,6 +15,7 @@ from collections import defaultdict
 from functools import wraps
 import io
 import json
+import hashlib
 import logging
 import os
 import random
@@ -114,6 +115,7 @@ class LLMClient:
 
     def __init__(self, config: SpatialAgentConfig):
         self.config = config
+        self._decode_calls = defaultdict(int)
         self._model = config.llm_model
         self._endpoints: List[str] = []
         self._api_key = (
@@ -474,6 +476,18 @@ class LLMClient:
     # API kwargs builder
     # ------------------------------------------------------------------
 
+    def _request_seed(self, session, purpose, role):
+        if not session:
+            raise ValueError("Seeded decoding requires the benchmark sample ID")
+        # Role-local indices advance once per logical call, outside transport retries.
+        key = (str(session), purpose, role)
+        with self._usage_lock:
+            index = self._decode_calls[key]
+            self._decode_calls[key] += 1
+        fields = [self.config.decode_seed, self.config.benchmark, *key, index]
+        digest = hashlib.sha256(json.dumps(fields, separators=(',', ':')).encode()).digest()
+        return int.from_bytes(digest[:4], 'big')
+
     def _build_api_kwargs(self, params: LLMRoleParams) -> Dict[str, Any]:
         """Build kwargs for chat.completions.create from role params.
 
@@ -590,6 +604,9 @@ class LLMClient:
         """
         params = role_params or self.config.main_params
         api_kwargs = self._build_api_kwargs(params)
+        if seed is None:
+            role = 'planning' if params is self.config.planning_params else purpose
+            seed = self._request_seed(usage_session_id,purpose,role)
         if response_format is not None:
             api_kwargs['response_format'] = response_format
         if seed is not None:
@@ -727,6 +744,8 @@ class LLMClient:
         params = role_params or self.config.vlm_params
         api_kwargs = self._build_api_kwargs(params)
 
+        role = 'answer' if params is self.config.general_params else 'tool'
+        api_kwargs['seed'] = self._request_seed(usage_session_id,'vision_query',role)
         # Build multimodal message
         user_content: List[Dict[str, Any]] = []
         if image_labels is not None and len(image_labels)!=len(images):

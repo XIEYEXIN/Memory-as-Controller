@@ -14,7 +14,7 @@
   ],
   "reconstruct_backend": "da3",
   "reconstruct_max_frames": 64,
-  "num_key_frames": 32,
+  "num_key_frames": 8,
   "image_max_long_edge": 768,
   "max_show_images_per_session": 32,
   "concurrency": 1,
@@ -40,5 +40,7 @@
   "mac_unit_interval": true,
   "context_output_policy": "adaptive",
   "context_min_output_tokens": 1024,
-  "continue_on_context_exhaustion": true
+  "continue_on_context_exhaustion": true,
+  "video_max_fps": 1,
+  "decode_seed": 42
 }

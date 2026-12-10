@@ -177,6 +177,7 @@ class SpatialAgentConfig:
     mac_v3_revision: str = "ngs"
     mac_individual_tool_reviews: bool = False
     mac_evaluator_candidates_last: bool = False
+    decode_seed: int = 42
     mac_seed: int = 42
     evaluator_params: LLMRoleParams = field(default_factory=lambda: LLMRoleParams(
         max_tokens=2048, temperature=0.0, enable_thinking=False))

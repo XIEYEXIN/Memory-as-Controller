@@ -55,8 +55,6 @@ def jobs(state, pool, cfg, access):
         if not group:
             continue
         common,information,records = input_views(state,group,access)
-        yield 'evidence', N+'\n'+FORMAT, {**common, 'information':information,
-            'remaining_action_rounds':state['max_steps']-state['step_count']}
         g = {**common, 'history':records, 'available_variables':sorted(state.get('variable_registry',{})),
              'candidates':[{**a,'prior_identical_steps':prior.get(call_key(a['call']),[])} for a in common['candidates']]}
         # Build the API reference only from this group's tools and real history.

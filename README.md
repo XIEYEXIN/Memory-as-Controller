@@ -1,10 +1,10 @@
-# MaC v4 · 简化恢复
+# MaC v4 · G/S 消融
 
 [版本总览](https://github.com/XIEYEXIN/Memory-as-Controller) · [模型配置](protocol/model.json) · [运行配置](protocol/dataset.json)
 
 ## 流程
 
-一条 T=0.5 回复提出四项；工具评 N/G，答案评 S，附同基准的其他题示例。按 z + 4(F+1)/2 选择。恢复只生成 R，合法即采用，重评用于反馈。
+一次四项，工具仅评 G，终答评 S。移除前八轮取证偏好与显式终答提醒。恢复的合法 R 直接采用，跳过恢复评分。
 
 初始规划器读题目、选项、工具说明与帧元数据；主 Agent 接收图片。只有选中的动作产生工具观察。工具名、参数、返回值和执行错误进入下一轮。
 
@@ -16,7 +16,7 @@
 python -m spatial_agent.entrypoints.run --dataset protocol/dataset.json --model protocol/model.json --work_dir results/local
 ```
 
-源码取自本机冻结快照 `cv-framework`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
+源码取自本机冻结快照 `cvbench100-v4-ablation-g-seed42`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
 
 ## 逐阶段提示词
 
@@ -1968,15 +1968,6 @@ def diversity_hint(calls):
 </details>
 
 <details>
-<summary>mac/v3_controller.py · LIST4_ANSWER_GUIDANCE</summary>
-
-````text
-If the frames you have seen and the actual observations already support an answer, include ReturnAnswer with that answer as one of the four candidates. It can be proposed alongside further checks. If the evidence is insufficient, use the slots for useful tool actions.
-````
-
-</details>
-
-<details>
 <summary>mac/v3_controller.py · with_reviews</summary>
 
 ````python
@@ -2000,9 +1991,8 @@ def with_reviews(messages, reviews):
         if actual != review['call']:
             continue
         lines = ['Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.']
-        for label,axis in zip(('N','G'), AXES):
-            g=review['grades'][axis]
-            lines.append(f"{label}={g['score']}: {g['reason']}" if g else label+'=null: review unavailable')
+        g=review['grades']['consistency']
+        lines.append(f"G={g['score']}: {g['reason']}" if g else 'G=null: review unavailable')
         result.append(dict(role='user',content='\n'.join(lines)))
     return result
 ````
@@ -2018,10 +2008,10 @@ async def choose(state, config, messages):
     session,step=state['session_id'],state['step_count']
     validate_config(cfg)
     context=with_reviews(messages,state.get('selected_reviews',[]))
-    if ngs.enabled(cfg) and step < 8:
-        context = [*context, dict(role='user', content=(
-            f'Action round {step+1} of {state["max_steps"]}. During the first 8 rounds, prefer gathering discriminating evidence. '
-            'Use ReturnAnswer early if the available evidence already suffices.'))]
+    if not ngs.enabled(cfg) or cfg.spatial_protocol!='v4' or cfg.mac_proposal_mode!='list4':
+        raise ValueError('This ablation requires v4 list4 sampling')
+    if step < 8:
+        context=[*context,dict(role='user',content=f'Action round {step+1} of {state["max_steps"]}.')]
     seed=cfg.mac_seed+int(hashlib.sha256((session+str(step)).encode()).hexdigest()[:8],16)
     def emit(kind,**data):
         if env.get('logger'):
@@ -2034,10 +2024,8 @@ async def choose(state, config, messages):
                   key_frame_video_indices=list(env.get('key_frame_video_idx') or []))
     access.update(key_frame_count=len(env.get('key_frames',[])),reference_image_count=len(env.get('ref_images',[])))
     async def grade(pool,phase):
-        if ngs.enabled(cfg):
-            return await ngs.grade(client,cfg,session,state,pool,access,emit,phase)
-        return await evaluate(client,cfg,session,prepare(state,pool,cfg,access),[c['candidate_id'] for c in pool],emit,phase)
-    candidates=[]; checks=[]; anchor=None
+        return await ngs.grade(client,cfg,session,state,pool,access,emit,phase)
+    candidates=[]; checks=[]
     def accept(raw, meta):
         if raw.strip() == ABSTAIN and not meta.get('output_truncated'):
             checks.append(dict(status='abstained'))
@@ -2055,44 +2043,22 @@ async def choose(state, config, messages):
         checks.append(dict(status='valid', candidate_id=candidate['candidate_id']))
         return candidate
 
-    mode = cfg.mac_proposal_mode
-    if mode == 'list4':
-        instruction = ('Propose four distinct useful alternative next actions for the SAME current state in ONE reply. '
-            'Wrap EACH separate native four-section Markdown response in <candidate> and </candidate>. '
-            'Each block needs its own Purpose, Reasoning, Next Goal and exactly one fenced JSON Tool Call. '
-            'Alternatives are mutually exclusive. None has run. Each must use only the current state. '
-            f'{LIST4_ANSWER_GUIDANCE} Return four complete candidate blocks. No text outside the blocks.')
-        raw, _, meta = await draw([*context, dict(role='user', content=instruction)], cfg.mac_temperature, 0, 'candidate_list4')
-        blocks = re.findall(r'<candidate>((?:(?!</?candidate>).)*)</candidate>', raw, re.S)
-        for block in blocks[:4]:
-            if len(re.findall(r'\*\*Purpose\*\*', block, re.I)) != 1:
-                checks.append(dict(status='invalid', error='Expected one native envelope per block'))
-                continue
-            accept(block.strip(), dict(meta, output_truncated=False))
-        if not blocks:
-            checks.append(dict(status='invalid',error='Could not parse any closed candidate blocks'))
-        emit('list_proposal_format', closed_blocks=len(blocks), missing_slots=max(0,4-len(blocks)),
-             truncated=meta.get('output_truncated'), prefix_seed=seed)
-    elif mode == 'sequential':
-        for i in range(cfg.mac_max_samples):
-            calls=[c['call'] for c in candidates]
-            prompt=context if not i else [*context,dict(role='user',content=diversity_hint(calls))]
-            raw,_,meta=await draw(prompt,cfg.mac_temperature if i else 0,i,'native_candidate')
-            if i and raw.strip()==ABSTAIN and not meta.get('output_truncated'):
-                checks.append(dict(status='abstained'));break
-            try:
-                call=parsed(raw,meta,step,state['instruction'])
-            except ValueError as exc:
-                checks.append(dict(status='invalid',error=str(exc)[:400]));continue
-            if call in calls:
-                checks.append(dict(status='duplicate'));continue
-            candidate=dict(candidate_id=f'c{len(candidates)+1}',call=call,raw=raw)
-            candidates.append(candidate)
-            checks.append(dict(status='valid',candidate_id=candidate['candidate_id']))
-            if not i: anchor=candidate
-            if len(candidates)==cfg.mac_candidate_count:break
-    else:
-        raise ValueError(f'Unknown proposal mode {mode}')
+    instruction = ('Propose four distinct useful alternative next actions for the SAME current state in ONE reply. '
+        'Wrap EACH separate native four-section Markdown response in <candidate> and </candidate>. '
+        'Each block needs its own Purpose, Reasoning, Next Goal and exactly one fenced JSON Tool Call. '
+        'Alternatives are mutually exclusive. None has run. Each must use only the current state. '
+        'Return four complete candidate blocks. No text outside the blocks.')
+    raw, _, meta = await draw([*context, dict(role='user', content=instruction)], cfg.mac_temperature, 0, 'candidate_list4')
+    blocks = re.findall(r'<candidate>((?:(?!</?candidate>).)*)</candidate>', raw, re.S)
+    for block in blocks[:4]:
+        if len(re.findall(r'\*\*Purpose\*\*', block, re.I)) != 1:
+            checks.append(dict(status='invalid', error='Expected one native envelope per block'))
+            continue
+        accept(block.strip(), dict(meta, output_truncated=False))
+    if not blocks:
+        checks.append(dict(status='invalid',error='Could not parse any closed candidate blocks'))
+    emit('list_proposal_format', closed_blocks=len(blocks), missing_slots=max(0,4-len(blocks)),
+         truncated=meta.get('output_truncated'), prefix_seed=seed)
     public=[{k:c[k] for k in ('candidate_id','call')} for c in candidates]
     emit('mac_candidates',checks=checks,candidates=public,sample_count=len(checks))
     logits=[0.0]*len(candidates); details=[]; grades={}; selected=0
@@ -2117,35 +2083,22 @@ async def choose(state, config, messages):
     if trigger:
         packet=dict(trigger=trigger,candidates=public,grades=grades,validation=checks)
         hint=('Review the unexecuted proposals, fallible evaluations and validation errors below. Use actual observations and propose one native four-section Markdown response. '
-              'Put one JSON action in Tool Call. ReturnAnswer is allowed. Do not invent observations.\n'+json.dumps(packet,ensure_ascii=False))
-        recovery_temperature = cfg.mac_temperature if mode == 'list4' else 0
+              'Put one JSON action in Tool Call. Do not invent observations.\n'+json.dumps(packet,ensure_ascii=False))
+        recovery_temperature = cfg.mac_temperature
         raw,_,meta=await draw([*context,dict(role='user',content=hint)],recovery_temperature,cfg.mac_max_samples,'recovery_candidate')
         try:
             repair=dict(candidate_id='R',call=parsed(raw,meta,step,state['instruction']),raw=raw)
         except ValueError as exc:
             emit('recovery_invalid',trigger=trigger,error=str(exc))
-            winner=anchor
-            if winner and winner['candidate_id'] not in latest and winner['call']['tool']!='ReturnAnswer':
-                latest=await grade([winner],'recovery_anchor_feedback')
-            if winner is None:
-                return '',None,str(exc)
-        else:
-            if mode == 'list4':
-                winner = repair
-                latest = await grade([repair], 'recovery')
-                emit('recovery_selected', trigger=trigger, selected='R', selected_call=repair['call'],
-                     evaluations=latest, temperature=recovery_temperature)
-            else:
-                pool=([anchor] if anchor else [])+[repair]
-                latest=await grade(pool,'recovery')
-                winner,axes=compare(pool,latest)
-                emit('recovery_comparison',trigger=trigger,candidates=[{k:c[k] for k in ('candidate_id','call')} for c in pool],
-                     evaluations=latest,common_axes=axes,selected=winner['candidate_id'])
+            return '',None,str(exc)
+        winner=repair
+        emit('recovery_selected',trigger=trigger,selected='R',selected_call=repair['call'],
+             evaluated=False,temperature=recovery_temperature)
     cid=winner['candidate_id']
     emit('mac_decision',candidates=public,selected=cid,initial_selected=candidates[selected]['candidate_id'] if candidates else None,
          base_logits=logits if details else None,scoring=details,base_argmax=candidates[max(range(len(logits)),key=logits.__getitem__)]['candidate_id'] if details else None,
          controlled_probs=softmax(values) if candidates else [],evaluations=grades,recovery=trigger,selected_call=winner['call'])
-    review=dict(step=step,call=winner['call'],grades=latest[cid]) if winner['call']['tool']!='ReturnAnswer' else None
+    review=dict(step=step,call=winner['call'],grades=latest[cid]) if cid!='R' and winner['call']['tool']!='ReturnAnswer' else None
     return winner['raw'],review,None
 ````
 
@@ -2261,8 +2214,6 @@ def jobs(state, pool, cfg, access):
         if not group:
             continue
         common,information,records = input_views(state,group,access)
-        yield 'evidence', N+'\n'+FORMAT, {**common, 'information':information,
-            'remaining_action_rounds':state['max_steps']-state['step_count']}
         g = {**common, 'history':records, 'available_variables':sorted(state.get('variable_registry',{})),
              'candidates':[{**a,'prior_identical_steps':prior.get(call_key(a['call']),[])} for a in common['candidates']]}
         # Build the API reference only from this group's tools and real history.
