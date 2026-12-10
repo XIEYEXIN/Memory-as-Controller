@@ -27,6 +27,8 @@ def render(branch):
         start=readme.index('<details>\n<summary>'+name)
         end=readme.index('</details>',start)+len('</details>')
         readme=readme[:start]+panel(name,full).strip()+readme[end:]
+    if '## 实际评审消息' in readme:
+        readme=readme.split('## 实际评审消息',1)[0]+'## 逐阶段提示词'+readme.split('## 逐阶段提示词',1)[1]
     if '/mac-' in branch:
         state=dict(instruction='{question}\nA. {option A}\nB. {option B}',input_metadata=meta.to_dict(),step_count=2,max_steps=30,mac_history=[],variable_registry={})
         access=dict(key_frame_count=32,key_frame_list_indices=indices,original_frame_indices=absolute,reference_image_count=0)

@@ -8,6 +8,10 @@
 
 初始规划器读题目、选项、工具说明与帧元数据；主 Agent 接收图片。只有选中的动作产生工具观察。工具名、参数、返回值和执行错误进入下一轮。
 
+## 跨视频 CVBench
+
+同一版本的跨视频帧映射和执行入口存在冻结差异。在独立 checkout 中运行 `cp -r protocol/cv-overlay/spatial_agent/. spatial_agent/`，再用 `protocol/cv.json`。默认单视频源码保持对应 VSI 快照。
+
 ## 运行
 
 按 [安装说明](docs/installation.md) 准备环境、模型服务与数据，运行
@@ -20,7 +24,7 @@ python -m spatial_agent.entrypoints.run --dataset protocol/dataset.json --model 
 
 ## 逐阶段提示词
 
-展开各项可读完整英文文字。题目、图片、变量和历史随题填入。工具目录随配置变化。最后一组列出额外条件分支的组装代码，保留动态字段和换行。
+展开各项可读该版实际使用的文字。题目、图片、变量和历史随题填入。工具目录随配置变化。最后一组列出额外条件分支的组装代码，保留动态字段和换行。
 
 <details>
 <summary>01 · 开头规划 / system</summary>
@@ -1937,3 +1941,62 @@ async def fresh_answer(client, config, frames, instruction, session):
 
 </details>
 
+
+## 运行时消息片段
+
+补提、恢复、格式修复等条件生效时，按下列模板拼入对应消息。花括号表示运行时值。
+
+<details>
+<summary>nodes/llm_step_node.py</summary>
+
+````text
+**Purpose**: {parsed.purpose}
+**Reasoning**: {parsed.reasoning}
+**Next Goal**: {parsed.next_goal}
+**{body_label}**:
+```python
+{parsed.code}
+```
+````
+
+</details>
+
+<details>
+<summary>nodes/llm_step_node.py</summary>
+
+````text
+
+**Reasoning**: 
+````
+
+</details>
+
+<details>
+<summary>nodes/llm_step_node.py</summary>
+
+````text
+
+**Next Goal**: 
+````
+
+</details>
+
+<details>
+<summary>nodes/llm_step_node.py</summary>
+
+````text
+Re-read the required format in the system prompt and try again.
+````
+
+</details>
+
+<details>
+<summary>nodes/router.py</summary>
+
+````text
+
+
+Think step-by-step, then place your final answer inside \boxed{}.
+````
+
+</details>
