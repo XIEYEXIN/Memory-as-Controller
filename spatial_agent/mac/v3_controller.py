@@ -10,6 +10,13 @@ from spatial_agent.mac.scoring import score, softmax, ScoringProtocolError, Cont
 from spatial_agent.mac.v3_evaluators import AXES, aggregate, evaluate, prepare
 
 
+LIST4_ANSWER_GUIDANCE = (
+    'If the frames you have seen and the actual observations already support an answer, '
+    'include ReturnAnswer with that answer as one of the four candidates. It can be proposed '
+    'alongside further checks. If the evidence is insufficient, use the slots for useful tool actions.'
+)
+
+
 def with_reviews(messages, reviews):
     result = []
     by_step = {r['step']:r for r in reviews[-2:]}
@@ -100,23 +107,61 @@ async def choose(state, config, messages):
             return await ngs.grade(client,cfg,session,state,pool,access,emit,phase)
         return await evaluate(client,cfg,session,prepare(state,pool,cfg,access),[c['candidate_id'] for c in pool],emit,phase)
     candidates=[]; checks=[]; anchor=None
-    for i in range(cfg.mac_max_samples):
-        calls=[c['call'] for c in candidates]
-        prompt=context if not i else [*context,dict(role='user',content=diversity_hint(calls))]
-        raw,_,meta=await draw(prompt,cfg.mac_temperature if i else 0,i,'native_candidate')
-        if i and raw.strip()==ABSTAIN and not meta.get('output_truncated'):
-            checks.append(dict(status='abstained'));break
+    def accept(raw, meta):
+        if raw.strip() == ABSTAIN and not meta.get('output_truncated'):
+            checks.append(dict(status='abstained'))
+            return None
         try:
-            call=parsed(raw,meta,step,state['instruction'])
+            call = parsed(raw, meta, step, state['instruction'])
         except ValueError as exc:
-            checks.append(dict(status='invalid',error=str(exc)[:400]));continue
-        if call in calls:
-            checks.append(dict(status='duplicate'));continue
-        candidate=dict(candidate_id=f'c{len(candidates)+1}',call=call,raw=raw)
+            checks.append(dict(status='invalid', error=str(exc)[:400]))
+            return None
+        if any(c['call'] == call for c in candidates):
+            checks.append(dict(status='duplicate'))
+            return None
+        candidate = dict(candidate_id=f'c{len(candidates)+1}', call=call, raw=raw)
         candidates.append(candidate)
-        checks.append(dict(status='valid',candidate_id=candidate['candidate_id']))
-        if not i: anchor=candidate
-        if len(candidates)==cfg.mac_candidate_count:break
+        checks.append(dict(status='valid', candidate_id=candidate['candidate_id']))
+        return candidate
+
+    mode = cfg.mac_proposal_mode
+    if mode == 'list4':
+        instruction = ('Propose four distinct useful alternative next actions for the SAME current state in ONE reply. '
+            'Wrap EACH separate native four-section Markdown response in <candidate> and </candidate>. '
+            'Each block needs its own Purpose, Reasoning, Next Goal and exactly one fenced JSON Tool Call. '
+            'Alternatives are mutually exclusive. None has run. Each must use only the current state. '
+            f'{LIST4_ANSWER_GUIDANCE} Return four complete candidate blocks. No text outside the blocks.')
+        raw, _, meta = await draw([*context, dict(role='user', content=instruction)], cfg.mac_temperature, 0, 'candidate_list4')
+        blocks = re.findall(r'<candidate>((?:(?!</?candidate>).)*)</candidate>', raw, re.S)
+        for block in blocks[:4]:
+            if len(re.findall(r'\*\*Purpose\*\*', block, re.I)) != 1:
+                checks.append(dict(status='invalid', error='Expected one native envelope per block'))
+                continue
+            accept(block.strip(), dict(meta, output_truncated=False))
+        if not blocks:
+            checks.append(dict(status='invalid',error='Could not parse any closed candidate blocks'))
+        emit('list_proposal_format', closed_blocks=len(blocks), missing_slots=max(0,4-len(blocks)),
+             truncated=meta.get('output_truncated'), prefix_seed=seed)
+    elif mode == 'sequential':
+        for i in range(cfg.mac_max_samples):
+            calls=[c['call'] for c in candidates]
+            prompt=context if not i else [*context,dict(role='user',content=diversity_hint(calls))]
+            raw,_,meta=await draw(prompt,cfg.mac_temperature if i else 0,i,'native_candidate')
+            if i and raw.strip()==ABSTAIN and not meta.get('output_truncated'):
+                checks.append(dict(status='abstained'));break
+            try:
+                call=parsed(raw,meta,step,state['instruction'])
+            except ValueError as exc:
+                checks.append(dict(status='invalid',error=str(exc)[:400]));continue
+            if call in calls:
+                checks.append(dict(status='duplicate'));continue
+            candidate=dict(candidate_id=f'c{len(candidates)+1}',call=call,raw=raw)
+            candidates.append(candidate)
+            checks.append(dict(status='valid',candidate_id=candidate['candidate_id']))
+            if not i: anchor=candidate
+            if len(candidates)==cfg.mac_candidate_count:break
+    else:
+        raise ValueError(f'Unknown proposal mode {mode}')
     public=[{k:c[k] for k in ('candidate_id','call')} for c in candidates]
     emit('mac_candidates',checks=checks,candidates=public,sample_count=len(checks))
     logits=[0.0]*len(candidates); details=[]; grades={}; selected=0
@@ -131,7 +176,9 @@ async def choose(state, config, messages):
                 if attempt==2:raise ScoringProtocolError('Base scoring failed') from exc
     if candidates:
         grades=await grade(candidates,'normal')
-        values=[z+cfg.mac_beta*(aggregate(grades[c['candidate_id']]) or 0) for z,c in zip(logits,candidates)]
+        raw_scores = [aggregate(grades[c['candidate_id']]) or 0 for c in candidates]
+        controls = [(f+1)/2 for f in raw_scores] if cfg.mac_unit_interval else raw_scores
+        values = [z + cfg.mac_beta*f for z,f in zip(logits,controls)]
         selected=max(range(len(values)),key=values.__getitem__)
     trigger=recovery_trigger(candidates,grades,selected)
     winner=candidates[selected] if candidates else None
@@ -140,20 +187,29 @@ async def choose(state, config, messages):
         packet=dict(trigger=trigger,candidates=public,grades=grades,validation=checks)
         hint=('Review the unexecuted proposals, fallible evaluations and validation errors below. Use actual observations and propose one native four-section Markdown response. '
               'Put one JSON action in Tool Call. ReturnAnswer is allowed. Do not invent observations.\n'+json.dumps(packet,ensure_ascii=False))
-        raw,_,meta=await draw([*context,dict(role='user',content=hint)],0,cfg.mac_max_samples,'recovery_candidate')
+        recovery_temperature = cfg.mac_temperature if mode == 'list4' else 0
+        raw,_,meta=await draw([*context,dict(role='user',content=hint)],recovery_temperature,cfg.mac_max_samples,'recovery_candidate')
         try:
             repair=dict(candidate_id='R',call=parsed(raw,meta,step,state['instruction']),raw=raw)
         except ValueError as exc:
             emit('recovery_invalid',trigger=trigger,error=str(exc))
             winner=anchor
+            if winner and winner['candidate_id'] not in latest and winner['call']['tool']!='ReturnAnswer':
+                latest=await grade([winner],'recovery_anchor_feedback')
             if winner is None:
                 return '',None,str(exc)
         else:
-            pool=([anchor] if anchor else [])+[repair]
-            latest=await grade(pool,'recovery')
-            winner,axes=compare(pool,latest)
-            emit('recovery_comparison',trigger=trigger,candidates=[{k:c[k] for k in ('candidate_id','call')} for c in pool],
-                 evaluations=latest,common_axes=axes,selected=winner['candidate_id'])
+            if mode == 'list4':
+                winner = repair
+                latest = await grade([repair], 'recovery')
+                emit('recovery_selected', trigger=trigger, selected='R', selected_call=repair['call'],
+                     evaluations=latest, temperature=recovery_temperature)
+            else:
+                pool=([anchor] if anchor else [])+[repair]
+                latest=await grade(pool,'recovery')
+                winner,axes=compare(pool,latest)
+                emit('recovery_comparison',trigger=trigger,candidates=[{k:c[k] for k in ('candidate_id','call')} for c in pool],
+                     evaluations=latest,common_axes=axes,selected=winner['candidate_id'])
     cid=winner['candidate_id']
     emit('mac_decision',candidates=public,selected=cid,initial_selected=candidates[selected]['candidate_id'] if candidates else None,
          base_logits=logits if details else None,scoring=details,base_argmax=candidates[max(range(len(logits)),key=logits.__getitem__)]['candidate_id'] if details else None,

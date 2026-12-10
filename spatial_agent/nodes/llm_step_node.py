@@ -39,7 +39,7 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
     invalid = None
     try:
         agent_config = cfg["agent_config"]
-        if agent_config.controller_mode == "memory_controller" and agent_config.spatial_protocol == "v3":
+        if agent_config.controller_mode == "memory_controller" and agent_config.spatial_protocol in ('v3', 'v4'):
             from spatial_agent.mac.v3_controller import choose
             raw_text, review, invalid = await choose(state, config, messages)
             reasoning = None
@@ -62,7 +62,7 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
                 logger.log_step(state['session_id'], dict(event_type='infrastructure_or_budget_error',
                     step_index=state['step_count'], error_type=type(exc).__name__, error=str(exc)))
             raise
-        if agent_config.spatial_protocol == "v3":
+        if agent_config.spatial_protocol in ('v3', 'v4'):
             raise
         # LLM call failed entirely (timeout, connection error, API error)
         error_msg = f"LLM call failed: {type(exc).__name__}: {exc}"

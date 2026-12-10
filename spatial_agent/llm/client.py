@@ -56,7 +56,7 @@ def request_deadline(setting):
     def decorate(method):
         @wraps(method)
         async def wrapped(self, *args, **kwargs):
-            if self.config.spatial_protocol != 'v3':
+            if self.config.spatial_protocol not in ('v3', 'v4'):
                 return await method(self, *args, **kwargs)
             seconds = getattr(self.config, setting)
             try:

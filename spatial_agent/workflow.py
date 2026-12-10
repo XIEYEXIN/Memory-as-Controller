@@ -136,7 +136,7 @@ class SpatialAgentWorkflow:
 
         graph.add_node("init_node", init_node)
         from spatial_agent.mac.v3_harness import observed_plan, fresh_terminate
-        v3 = self.config.spatial_protocol == "v3"
+        v3 = self.config.spatial_protocol in ('v3', 'v4')
         graph.add_node("plan_node", observed_plan if v3 else plan_node)
         graph.add_node("llm_step_node", llm_step_node)
         graph.add_node("execute_node", execute_node)
@@ -229,33 +229,25 @@ class SpatialAgentWorkflow:
         key_frame_list_indices = []
         key_frame_video_idx = []
         num_kf = self.config.num_key_frames
-        from spatial_agent.llm.frame_mapping import select_key_frame_indices
+        from spatial_agent.llm.frame_mapping import grouped_key_frames, select_key_frame_indices
         if num_kf > 0:
             if is_multi_video:
                 # In multi-video mode num_key_frames is the budget PER VIDEO.
                 # Each video contributes up to ``num_kf`` evenly-spaced frames,
                 # so a 4-video sample with num_kf=16 yields 64 key frames
                 # total. Videos shorter than the budget contribute all frames.
-                allocations = [min(num_kf, len(g)) for g in image_groups]
-                for vi, (group, alloc) in enumerate(zip(image_groups, allocations)):
-                    n = len(group)
-                    if n == 0 or alloc <= 0:
-                        continue
-                    local_indices = select_key_frame_indices(n,alloc)
-                    fi_group = (frame_indices_groups[vi] if frame_indices_groups
-                                and vi < len(frame_indices_groups) else None)
-                    for li in local_indices:
-                        img = group[li]
-                        if isinstance(img, str):
-                            img = Image.open(img).convert("RGB")
-                        if max_edge:
-                            from spatial_agent.gpu_models.image_resize import resize_for_input_images_for_backend
-                            img = resize_for_input_images_for_backend(img, max_edge, backend)
-                        key_frames.append(img)
-                        abs_idx = fi_group[li] if fi_group and li < len(fi_group) else li
-                        key_frame_indices.append(abs_idx)
-                        key_frame_list_indices.append(li)
-                        key_frame_video_idx.append(vi + 1)  # 1-indexed
+                for video, pos, original in grouped_key_frames(image_groups, frame_indices_groups, num_kf):
+                    img = image_groups[video - 1][pos]
+                    if isinstance(img, str):
+                        with Image.open(img) as source:
+                            img = source.convert("RGB")
+                    if max_edge:
+                        from spatial_agent.gpu_models.image_resize import resize_for_input_images_for_backend
+                        img = resize_for_input_images_for_backend(img, max_edge, backend)
+                    key_frames.append(img)
+                    key_frame_indices.append(original)
+                    key_frame_list_indices.append(pos)
+                    key_frame_video_idx.append(video)
             elif images:
                 n = len(images)
                 k = min(num_kf, n)

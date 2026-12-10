@@ -172,6 +172,8 @@ class SpatialAgentConfig:
     mac_temperature: float = 1.5
     mac_beta: float = 2.0
     spatial_protocol: str = "v2"
+    mac_proposal_mode: str = "sequential"
+    mac_unit_interval: bool = False
     mac_v3_revision: str = "ngs"
     mac_individual_tool_reviews: bool = False
     mac_evaluator_candidates_last: bool = False

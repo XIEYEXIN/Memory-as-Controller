@@ -1,5 +1,5 @@
 {
-  "benchmark": "vsibench_unbiased",
+  "benchmark": "cvbench",
   "executor_type": "react",
   "controller_mode": "memory_controller",
   "structured_json_history": true,
@@ -27,12 +27,18 @@
   "compact_traces": true,
   "generate_report": false,
   "gpu_server": "auto",
-  "spatial_protocol": "v3",
-  "context_output_policy": "adaptive",
-  "context_min_output_tokens": 1024,
-  "continue_on_context_exhaustion": true,
-  "mac_temperature": 1.0,
+  "mac_candidate_count": 4,
+  "mac_max_samples": 6,
+  "mac_temperature": 0.5,
+  "mac_beta": 4,
+  "mac_seed": 42,
+  "spatial_protocol": "v4",
   "mac_v3_revision": "ngs",
   "mac_individual_tool_reviews": true,
-  "mac_evaluator_candidates_last": true
+  "mac_evaluator_candidates_last": true,
+  "mac_proposal_mode": "list4",
+  "mac_unit_interval": true,
+  "context_output_policy": "adaptive",
+  "context_min_output_tokens": 1024,
+  "continue_on_context_exhaustion": true
 }

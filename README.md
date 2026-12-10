@@ -1,10 +1,10 @@
-# MaC v3 · N/G/S
+# MaC v4 · 简化恢复
 
 [版本总览](https://github.com/XIEYEXIN/Memory-as-Controller) · [模型配置](protocol/model.json) · [运行配置](protocol/dataset.json)
 
 ## 流程
 
-首项 T=0，后续 T=1，最多 6 次取 4 项。每个工具单独评 N/G，每个终答单独评 S。按 z + 2F 选择。全负、无合法候选等情况重提一次，按共同轴比较低温锚点与 R，同分取锚点。
+一条 T=0.5 回复提出四项；工具评 N/G，答案评 S，附同基准的其他题示例。按 z + 4(F+1)/2 选择。恢复只生成 R，合法即采用，重评用于反馈。
 
 初始规划器读题目、选项、工具说明与帧元数据；主 Agent 接收图片。只有选中的动作产生工具观察。工具名、参数、返回值和执行错误进入下一轮。
 
@@ -16,7 +16,7 @@
 python -m spatial_agent.entrypoints.run --dataset protocol/dataset.json --model protocol/model.json --work_dir results/local
 ```
 
-源码取自本机冻结快照 `native`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
+源码取自本机冻结快照 `cv-framework`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
 
 ## 逐阶段提示词
 
@@ -1925,13 +1925,14 @@ def build_reflection_user_message(
 <summary>mac/notool.py · fresh_answer</summary>
 
 ````python
-async def fresh_answer(client, config, frames, instruction, session):
+async def fresh_answer(client, config, frames, instruction, session, image_labels=None):
     if not frames:
         raise ValueError("Fresh visual answer requires video frames")
     content, meta = await client.generate_vision_query(
         images=frames, question=instruction + "\n\nThink step-by-step, then place your final answer inside \\boxed{}.",
         system_prompt=COT_FALLBACK_SYSTEM_PROMPT, role_params=config.general_params,
-        session_id=session, usage_session_id=session, return_metadata=True)
+        session_id=session, usage_session_id=session, return_metadata=True,
+        image_labels=image_labels)
     return _parse_boxed_answer(content) or content.strip(), meta
 ````
 
@@ -1962,6 +1963,15 @@ def diversity_hint(calls):
             'useful call remains, return exactly NO_ALTERNATIVE. This declines an alternative '
             'proposal, not the task. Do not invent evidence or answers to create diversity.\n'
             'Earlier proposals (not executed): '+json.dumps(calls, ensure_ascii=False, separators=(',', ':')))
+````
+
+</details>
+
+<details>
+<summary>mac/v3_controller.py · LIST4_ANSWER_GUIDANCE</summary>
+
+````text
+If the frames you have seen and the actual observations already support an answer, include ReturnAnswer with that answer as one of the four candidates. It can be proposed alongside further checks. If the evidence is insufficient, use the slots for useful tool actions.
 ````
 
 </details>
@@ -2028,23 +2038,61 @@ async def choose(state, config, messages):
             return await ngs.grade(client,cfg,session,state,pool,access,emit,phase)
         return await evaluate(client,cfg,session,prepare(state,pool,cfg,access),[c['candidate_id'] for c in pool],emit,phase)
     candidates=[]; checks=[]; anchor=None
-    for i in range(cfg.mac_max_samples):
-        calls=[c['call'] for c in candidates]
-        prompt=context if not i else [*context,dict(role='user',content=diversity_hint(calls))]
-        raw,_,meta=await draw(prompt,cfg.mac_temperature if i else 0,i,'native_candidate')
-        if i and raw.strip()==ABSTAIN and not meta.get('output_truncated'):
-            checks.append(dict(status='abstained'));break
+    def accept(raw, meta):
+        if raw.strip() == ABSTAIN and not meta.get('output_truncated'):
+            checks.append(dict(status='abstained'))
+            return None
         try:
-            call=parsed(raw,meta,step,state['instruction'])
+            call = parsed(raw, meta, step, state['instruction'])
         except ValueError as exc:
-            checks.append(dict(status='invalid',error=str(exc)[:400]));continue
-        if call in calls:
-            checks.append(dict(status='duplicate'));continue
-        candidate=dict(candidate_id=f'c{len(candidates)+1}',call=call,raw=raw)
+            checks.append(dict(status='invalid', error=str(exc)[:400]))
+            return None
+        if any(c['call'] == call for c in candidates):
+            checks.append(dict(status='duplicate'))
+            return None
+        candidate = dict(candidate_id=f'c{len(candidates)+1}', call=call, raw=raw)
         candidates.append(candidate)
-        checks.append(dict(status='valid',candidate_id=candidate['candidate_id']))
-        if not i: anchor=candidate
-        if len(candidates)==cfg.mac_candidate_count:break
+        checks.append(dict(status='valid', candidate_id=candidate['candidate_id']))
+        return candidate
+
+    mode = cfg.mac_proposal_mode
+    if mode == 'list4':
+        instruction = ('Propose four distinct useful alternative next actions for the SAME current state in ONE reply. '
+            'Wrap EACH separate native four-section Markdown response in <candidate> and </candidate>. '
+            'Each block needs its own Purpose, Reasoning, Next Goal and exactly one fenced JSON Tool Call. '
+            'Alternatives are mutually exclusive. None has run. Each must use only the current state. '
+            f'{LIST4_ANSWER_GUIDANCE} Return four complete candidate blocks. No text outside the blocks.')
+        raw, _, meta = await draw([*context, dict(role='user', content=instruction)], cfg.mac_temperature, 0, 'candidate_list4')
+        blocks = re.findall(r'<candidate>((?:(?!</?candidate>).)*)</candidate>', raw, re.S)
+        for block in blocks[:4]:
+            if len(re.findall(r'\*\*Purpose\*\*', block, re.I)) != 1:
+                checks.append(dict(status='invalid', error='Expected one native envelope per block'))
+                continue
+            accept(block.strip(), dict(meta, output_truncated=False))
+        if not blocks:
+            checks.append(dict(status='invalid',error='Could not parse any closed candidate blocks'))
+        emit('list_proposal_format', closed_blocks=len(blocks), missing_slots=max(0,4-len(blocks)),
+             truncated=meta.get('output_truncated'), prefix_seed=seed)
+    elif mode == 'sequential':
+        for i in range(cfg.mac_max_samples):
+            calls=[c['call'] for c in candidates]
+            prompt=context if not i else [*context,dict(role='user',content=diversity_hint(calls))]
+            raw,_,meta=await draw(prompt,cfg.mac_temperature if i else 0,i,'native_candidate')
+            if i and raw.strip()==ABSTAIN and not meta.get('output_truncated'):
+                checks.append(dict(status='abstained'));break
+            try:
+                call=parsed(raw,meta,step,state['instruction'])
+            except ValueError as exc:
+                checks.append(dict(status='invalid',error=str(exc)[:400]));continue
+            if call in calls:
+                checks.append(dict(status='duplicate'));continue
+            candidate=dict(candidate_id=f'c{len(candidates)+1}',call=call,raw=raw)
+            candidates.append(candidate)
+            checks.append(dict(status='valid',candidate_id=candidate['candidate_id']))
+            if not i: anchor=candidate
+            if len(candidates)==cfg.mac_candidate_count:break
+    else:
+        raise ValueError(f'Unknown proposal mode {mode}')
     public=[{k:c[k] for k in ('candidate_id','call')} for c in candidates]
     emit('mac_candidates',checks=checks,candidates=public,sample_count=len(checks))
     logits=[0.0]*len(candidates); details=[]; grades={}; selected=0
@@ -2059,7 +2107,9 @@ async def choose(state, config, messages):
                 if attempt==2:raise ScoringProtocolError('Base scoring failed') from exc
     if candidates:
         grades=await grade(candidates,'normal')
-        values=[z+cfg.mac_beta*(aggregate(grades[c['candidate_id']]) or 0) for z,c in zip(logits,candidates)]
+        raw_scores = [aggregate(grades[c['candidate_id']]) or 0 for c in candidates]
+        controls = [(f+1)/2 for f in raw_scores] if cfg.mac_unit_interval else raw_scores
+        values = [z + cfg.mac_beta*f for z,f in zip(logits,controls)]
         selected=max(range(len(values)),key=values.__getitem__)
     trigger=recovery_trigger(candidates,grades,selected)
     winner=candidates[selected] if candidates else None
@@ -2068,20 +2118,29 @@ async def choose(state, config, messages):
         packet=dict(trigger=trigger,candidates=public,grades=grades,validation=checks)
         hint=('Review the unexecuted proposals, fallible evaluations and validation errors below. Use actual observations and propose one native four-section Markdown response. '
               'Put one JSON action in Tool Call. ReturnAnswer is allowed. Do not invent observations.\n'+json.dumps(packet,ensure_ascii=False))
-        raw,_,meta=await draw([*context,dict(role='user',content=hint)],0,cfg.mac_max_samples,'recovery_candidate')
+        recovery_temperature = cfg.mac_temperature if mode == 'list4' else 0
+        raw,_,meta=await draw([*context,dict(role='user',content=hint)],recovery_temperature,cfg.mac_max_samples,'recovery_candidate')
         try:
             repair=dict(candidate_id='R',call=parsed(raw,meta,step,state['instruction']),raw=raw)
         except ValueError as exc:
             emit('recovery_invalid',trigger=trigger,error=str(exc))
             winner=anchor
+            if winner and winner['candidate_id'] not in latest and winner['call']['tool']!='ReturnAnswer':
+                latest=await grade([winner],'recovery_anchor_feedback')
             if winner is None:
                 return '',None,str(exc)
         else:
-            pool=([anchor] if anchor else [])+[repair]
-            latest=await grade(pool,'recovery')
-            winner,axes=compare(pool,latest)
-            emit('recovery_comparison',trigger=trigger,candidates=[{k:c[k] for k in ('candidate_id','call')} for c in pool],
-                 evaluations=latest,common_axes=axes,selected=winner['candidate_id'])
+            if mode == 'list4':
+                winner = repair
+                latest = await grade([repair], 'recovery')
+                emit('recovery_selected', trigger=trigger, selected='R', selected_call=repair['call'],
+                     evaluations=latest, temperature=recovery_temperature)
+            else:
+                pool=([anchor] if anchor else [])+[repair]
+                latest=await grade(pool,'recovery')
+                winner,axes=compare(pool,latest)
+                emit('recovery_comparison',trigger=trigger,candidates=[{k:c[k] for k in ('candidate_id','call')} for c in pool],
+                     evaluations=latest,common_axes=axes,selected=winner['candidate_id'])
     cid=winner['candidate_id']
     emit('mac_decision',candidates=public,selected=cid,initial_selected=candidates[selected]['candidate_id'] if candidates else None,
          base_logits=logits if details else None,scoring=details,base_argmax=candidates[max(range(len(logits)),key=logits.__getitem__)]['candidate_id'] if details else None,
@@ -2169,6 +2228,15 @@ Use recorded observations, queries and sources. Do not invent observations from 
 </details>
 
 <details>
+<summary>mac/ngs.py · S_EXAMPLES</summary>
+
+````python
+S_EXAMPLES = {'videomme': 'Judge whether the available evidence is sufficient to return the submitted answer to the current question.\n+1: The available observations support the submitted answer.\n0: The information available to you leaves sufficiency uncertain. The main agent may have seen visual details unavailable to you.\n-1: The submitted answer lacks necessary support or conflicts with the available observations.\nUse the recorded observations, queries and sources for the current video.\n\nReference questions and their correct answers from other videos in this benchmark. They illustrate how a correct answer fits its own question. Judge the current answer using its own video evidence.\n\nHow many colors of glaze are used in the video?\nA. Five.\nB. Four.\nC. Three.\nD. Two.\nCorrect answer: C. Three.\n\nIn what order are the following planets introduced in the video?\nA. Venus, Jupiter, Neptune.\nB. Mercury, Jupiter, Mars.\nC. Venus, Neptune, Jupiter.\nD. Jupiter, Mercury, Neptune.\nCorrect answer: A. Venus, Jupiter, Neptune.\n\nWhat is this video mainly about?\nA. It is a cartoon, and the characters are all in the shape of plants.\nB. It is a documentary about plants.\nC. It is a popular science video about the Piranha Plant.\nD. It is an educational science video about plants.\nCorrect answer: D. It is an educational science video about plants.\n\nIn the video, when Claire says "This means" to Luke, the man in a suit, what does this statement imply?\nA. It implies Claire has decided to start a romantic relationship with Luke.\nB. It implies Claire has decided to move in with Luke.\nC. It implies Claire has decided to have a beer with Luke.\nD. It implies Claire has decided to celebrate the completion of a work project.\nCorrect answer: B. It implies Claire has decided to move in with Luke.', 'cvbench': 'Judge whether the available evidence is sufficient to return the submitted answer to the current question.\n+1: The available observations support the submitted answer.\n0: The information available to you leaves sufficiency uncertain. The main agent may have seen visual details unavailable to you.\n-1: The submitted answer lacks necessary support or conflicts with the available observations.\nUse the recorded observations, queries and sources for the current video.\n\nReference questions and their correct answers from other videos in this benchmark. They illustrate how a correct answer fits its own question. Judge the current answer using its own video evidence.\n\nDo both videos capture scenes involving legal proceedings expected to occur?\nYes\nNo\nCorrect answer: Yes\n\nWhat is the primary difference in audience engagement between Video 1 and Video 2?\nA. Audience is largely absent in Video 2.\nB. Audience in Video 1 is vastly more engaged.\nC. Celebratory emotions are more pronounced in Video 2.\nD. Both videos show subdued audience reactions.\nCorrect answer: C. Celebratory emotions are more pronounced in Video 2.\n\nWhich action is consistently performed across all videos to maintain cleanliness?\nA. Cleaning the kitchen.\nB. Cleaning the floor.\nC. Cleaning with a duster.\nD. Washing hands.\nCorrect answer: B. Cleaning the floor.\n\nHow many unique hair care brands are explicitly mentioned across the videos?\nA. 2.\nB. 3.\nC. 4.\nD. 5.\nCorrect answer: B. 3.', 'vsibench_unbiased': 'Judge whether the available evidence is sufficient to return the submitted answer to the current question.\n+1: The available observations support the submitted answer.\n0: The information available to you leaves sufficiency uncertain. The main agent may have seen visual details unavailable to you.\n-1: The submitted answer lacks necessary support or conflicts with the available observations.\nUse the recorded observations, queries and sources for the current video.\n\nReference questions and their correct answers from other videos in this benchmark. They illustrate how a correct answer fits its own question. Judge the current answer using its own video evidence.\n\nHow many pillow(s) are in this room?\nCorrect answer: 5\n\nMeasuring from the closest point of each object, what is the distance between the table and the towel (in meters)?\nCorrect answer: 1.1\n\nIf I am standing by the bathtub and facing the washer, is the stool to the left or the right of the washer?\nA. right\nB. left\nCorrect answer: B. left\n\nWhat will be the first-time appearance order of the following categories in the video: pillow, tv, lamp, trash bin?\nA. pillow, lamp, tv, trash bin\nB. pillow, tv, lamp, trash bin\nC. pillow, lamp, trash bin, tv\nD. lamp, trash bin, tv, pillow\nCorrect answer: A. pillow, lamp, tv, trash bin'}
+````
+
+</details>
+
+<details>
 <summary>mac/ngs.py · FORMAT</summary>
 
 ````text
@@ -2204,9 +2272,10 @@ def jobs(state, pool, cfg, access):
             '\nvlm.locate(visual_input, question) and vlm.ask_with_thinking(visual_input, question) '
             'both require an image or image list and a question string. They return text. '
             'The runtime clips excess images to 8 for locate and 64 for ask_with_thinking.'), g
+    answer_rubric = S_EXAMPLES[cfg.benchmark] if answers and cfg.spatial_protocol == 'v4' else S
     for answer in answers:
         common,information,_ = input_views(state,[answer],access)
-        yield 'sufficiency', S+'\n'+FORMAT, {**common,'information':information}
+        yield 'sufficiency', answer_rubric+'\n'+FORMAT, {**common,'information':information}
 ````
 
 </details>
