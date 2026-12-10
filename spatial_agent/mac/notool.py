@@ -2,18 +2,17 @@
 from PIL import Image
 from spatial_agent.gpu_models.image_resize import resize_for_input_images_for_backend
 from spatial_agent.llm.client import LLMClient
-from spatial_agent.llm.frame_mapping import grouped_key_frames, key_frame_labels
+from spatial_agent.llm.frame_mapping import select_key_frame_indices
 from spatial_agent.nodes.router import COT_FALLBACK_SYSTEM_PROMPT, _parse_boxed_answer
 
 
-async def fresh_answer(client, config, frames, instruction, session, image_labels=None):
+async def fresh_answer(client, config, frames, instruction, session):
     if not frames:
         raise ValueError("Fresh visual answer requires video frames")
     content, meta = await client.generate_vision_query(
         images=frames, question=instruction + "\n\nThink step-by-step, then place your final answer inside \\boxed{}.",
         system_prompt=COT_FALLBACK_SYSTEM_PROMPT, role_params=config.general_params,
-        session_id=session, usage_session_id=session, return_metadata=True,
-        image_labels=image_labels)
+        session_id=session, usage_session_id=session, return_metadata=True)
     return _parse_boxed_answer(content) or content.strip(), meta
 
 
@@ -22,20 +21,12 @@ class NoToolWorkflow:
         self.config = config
         self.llm_client = LLMClient(config)
 
-    async def arun(self, instruction, images, session_id, image_groups=None, frame_indices_groups=None, **unused):
+    async def arun(self, instruction, images, session_id, **unused):
         frames = []
-        multi = image_groups is not None and len(image_groups) > 1
-        groups = image_groups if multi else [images]
-        selected = list(grouped_key_frames(groups, frame_indices_groups if multi else None,
-                                           self.config.num_key_frames))
-        for video, pos, _ in selected:
-            with Image.open(groups[video - 1][pos]) as image:
+        for i in select_key_frame_indices(len(images), self.config.num_key_frames):
+            with Image.open(images[i]) as image:
                 frames.append(resize_for_input_images_for_backend(
                     image.convert('RGB'), self.config.image_max_long_edge, self.config.reconstruct_backend))
-        labels = None
-        if multi and selected:
-            videos, positions, originals = zip(*selected)
-            labels = key_frame_labels(originals, positions, videos)
-        answer, meta = await fresh_answer(self.llm_client, self.config, frames, instruction, session_id, labels)
+        answer, meta = await fresh_answer(self.llm_client, self.config, frames, instruction, session_id)
         return dict(final_answer={'text': answer}, termination_reason='completed', step_count=0,
                     usage=self.llm_client.pop_session_usage(session_id))

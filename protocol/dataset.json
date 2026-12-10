@@ -1,5 +1,5 @@
 {
-  "benchmark": "cvbench",
+  "benchmark": "vsibench_unbiased",
   "executor_type": "react",
   "controller_mode": "memory_controller",
   "structured_json_history": true,
@@ -14,7 +14,7 @@
   ],
   "reconstruct_backend": "da3",
   "reconstruct_max_frames": 64,
-  "num_key_frames": 8,
+  "num_key_frames": 32,
   "image_max_long_edge": 768,
   "max_show_images_per_session": 32,
   "concurrency": 1,
@@ -41,6 +41,7 @@
   "context_output_policy": "adaptive",
   "context_min_output_tokens": 1024,
   "continue_on_context_exhaustion": true,
-  "video_max_fps": 1,
-  "decode_seed": 42
+  "decode_seed": 42,
+  "mac_evaluator_backend": "vlm",
+  "mac_jev_url": "http://127.0.0.1:18722"
 }

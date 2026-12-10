@@ -203,15 +203,10 @@ async def main():
 
     # Freeze actual selected IDs/order and question/options identity, not merely
     # the random seed. No labels enter this cohort or the model context.
-    cohort = []
-    for sample in benchmark:
-        inputs = dict(question=sample.question, choices=getattr(sample, 'choices', None),
-                      instruction_suffix=benchmark.data_specific_prompt, video=getattr(sample, 'video', None))
-        if getattr(sample, 'video_paths', None):
-            inputs['video_paths'] = [os.path.relpath(path, benchmark.data_path) for path in sample.video_paths]
-        digest = hashlib.sha256(json.dumps(inputs, ensure_ascii=False, sort_keys=True,
-                                           default=str).encode()).hexdigest()
-        cohort.append({"sample_id": str(sample.sample_id), "input_sha256": digest})
+    cohort = [{"sample_id": str(s.sample_id), "input_sha256": hashlib.sha256(
+        json.dumps(dict(question=s.question, choices=getattr(s, 'choices', None),
+            instruction_suffix=benchmark.data_specific_prompt, video=getattr(s, 'video', None)),
+            ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()} for s in benchmark]
     cohort_path = os.path.join(config.work_dir, 'cohort.json')
     if os.path.exists(cohort_path):
         with open(cohort_path) as f:

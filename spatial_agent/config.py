@@ -176,8 +176,10 @@ class SpatialAgentConfig:
     mac_unit_interval: bool = False
     mac_v3_revision: str = "ngs"
     mac_individual_tool_reviews: bool = False
+    mac_evaluator_backend: str = "vlm"
+    mac_jev_url: str = "http://127.0.0.1:18696"
     mac_evaluator_candidates_last: bool = False
-    decode_seed: int = 42
+    decode_seed: int | None = None
     mac_seed: int = 42
     evaluator_params: LLMRoleParams = field(default_factory=lambda: LLMRoleParams(
         max_tokens=2048, temperature=0.0, enable_thinking=False))

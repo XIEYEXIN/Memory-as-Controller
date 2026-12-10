@@ -3,7 +3,6 @@ from langchain_core.messages import HumanMessage
 from langchain_core.runnables import RunnableConfig
 from spatial_agent.nodes.plan_node import plan_node
 from spatial_agent.mac.notool import fresh_answer
-from spatial_agent.llm.frame_mapping import key_frame_labels
 
 
 async def observed_plan(state, config: RunnableConfig):
@@ -38,12 +37,8 @@ async def fresh_terminate(state, config: RunnableConfig):
     env=config['configurable']
     reason=('max_steps' if state['step_count']>=state['max_steps'] else
             'max_failures' if state['failure_count']>=state['max_failures'] else 'max_tool_calls')
-    labels = None
-    if env.get('input_images_list'):
-        labels = key_frame_labels(env['key_frame_indices'], env['key_frame_list_indices'],
-                                  env['key_frame_video_idx'])
     answer, meta=await fresh_answer(env['llm_client'],env['agent_config'],env['key_frames'],
-                                    state['instruction'],state['session_id'],labels)
+                                    state['instruction'],state['session_id'])
     if env.get('logger'):
         env['logger'].log_step(state['session_id'],dict(event_type='termination',reason=reason,
                                fallback_method='fresh_notool',**meta))

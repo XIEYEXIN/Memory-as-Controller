@@ -26,14 +26,12 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
-from filelock import FileLock
 
 from spatial_agent.config import get_config
 from spatial_agent.evals.base import (
     BaseBenchmark,
     BaseBenchmarkSample,
     VideoFrameBenchmarkMixin,
-    fallback_video_frame_cache_dir,
 )
 from spatial_agent.evals.scoring import get_prediction, write_results_summary
 
@@ -61,13 +59,6 @@ def _is_yesno(options: List[str]) -> bool:
     return all(
         str(o).strip().rstrip(".").strip().lower() in ("yes", "no") for o in options
     )
-
-
-def clip_cache_lock(video_path: str) -> FileLock:
-    """Serialize extraction when benchmark arms share the same on-disk frames."""
-    directory = fallback_video_frame_cache_dir(video_path)
-    os.makedirs(directory, exist_ok=True)
-    return FileLock(os.path.join(directory, "extract.lock"))
 
 
 def _parse_mc_options(options: List[str]) -> Dict[str, str]:
@@ -117,12 +108,7 @@ class CVBenchSample(BaseBenchmarkSample):
         names: List[str] = []
         flat: List[str] = []
         for vp in self.video_paths:
-            with clip_cache_lock(vp):
-                if not os.path.isfile(vp):
-                    raise FileNotFoundError(vp)
-                frames, indices, fps, total = bench._extract_frames(vp)
-                if not frames or not fps:
-                    raise ValueError(f"CVBench clip has no decodable frames: {vp}")
+            frames, indices, fps, total = bench._extract_frames(vp)
             groups.append(frames)
             indices_groups.append(indices)
             fps_list.append(fps)

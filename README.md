@@ -1,10 +1,10 @@
-# MaC v4 · G/S 消融
+# MaC v4 · 双后端
 
 [版本总览](https://github.com/XIEYEXIN/Memory-as-Controller) · [模型配置](protocol/model.json) · [运行配置](protocol/dataset.json)
 
 ## 流程
 
-一次四项，工具仅评 G，终答评 S。移除前八轮取证偏好与显式终答提醒。恢复的合法 R 直接采用，跳过恢复评分。
+一次 T=0.5 提四项 → 去重 → 逐候选基础分 → 工具 N/G、终答 S → z + 4(F+1)/2 → 执行赢家。恢复只生成 R，合法即采用。VLM 给分、评价与建议；VideoJev-4B 用三档选项头。最近两轮仅附已选工具的评语。
 
 初始规划器读题目、选项、工具说明与帧元数据；主 Agent 接收图片。只有选中的动作产生工具观察。工具名、参数、返回值和执行错误进入下一轮。
 
@@ -16,7 +16,7 @@
 python -m spatial_agent.entrypoints.run --dataset protocol/dataset.json --model protocol/model.json --work_dir results/local
 ```
 
-源码取自本机冻结快照 `cvbench100-v4-ablation-g-seed42`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
+源码取自本机冻结快照 `qwen35-9b-vsi100-v4-jev-seed42`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
 
 ## 逐阶段提示词
 
@@ -1925,14 +1925,13 @@ def build_reflection_user_message(
 <summary>mac/notool.py · fresh_answer</summary>
 
 ````python
-async def fresh_answer(client, config, frames, instruction, session, image_labels=None):
+async def fresh_answer(client, config, frames, instruction, session):
     if not frames:
         raise ValueError("Fresh visual answer requires video frames")
     content, meta = await client.generate_vision_query(
         images=frames, question=instruction + "\n\nThink step-by-step, then place your final answer inside \\boxed{}.",
         system_prompt=COT_FALLBACK_SYSTEM_PROMPT, role_params=config.general_params,
-        session_id=session, usage_session_id=session, return_metadata=True,
-        image_labels=image_labels)
+        session_id=session, usage_session_id=session, return_metadata=True)
     return _parse_boxed_answer(content) or content.strip(), meta
 ````
 
@@ -1968,6 +1967,15 @@ def diversity_hint(calls):
 </details>
 
 <details>
+<summary>mac/v3_controller.py · LIST4_ANSWER_GUIDANCE</summary>
+
+````text
+If the frames you have seen and the actual observations already support an answer, include ReturnAnswer with that answer as one of the four candidates. It can be proposed alongside further checks. If the evidence is insufficient, use the slots for useful tool actions.
+````
+
+</details>
+
+<details>
 <summary>mac/v3_controller.py · with_reviews</summary>
 
 ````python
@@ -1991,8 +1999,12 @@ def with_reviews(messages, reviews):
         if actual != review['call']:
             continue
         lines = ['Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.']
-        g=review['grades']['consistency']
-        lines.append(f"G={g['score']}: {g['reason']}" if g else 'G=null: review unavailable')
+        for label,axis in zip(('N','G'), AXES):
+            g=review['grades'][axis]
+            if g is None:
+                lines.append(f"{label}=null: review unavailable")
+            else:
+                lines.append(f"{label}={g['score']} | Evaluation: {g['evaluation']} | Suggestion: {g['suggestion']}")
         result.append(dict(role='user',content='\n'.join(lines)))
     return result
 ````
@@ -2008,10 +2020,10 @@ async def choose(state, config, messages):
     session,step=state['session_id'],state['step_count']
     validate_config(cfg)
     context=with_reviews(messages,state.get('selected_reviews',[]))
-    if not ngs.enabled(cfg) or cfg.spatial_protocol!='v4' or cfg.mac_proposal_mode!='list4':
-        raise ValueError('This ablation requires v4 list4 sampling')
-    if step < 8:
-        context=[*context,dict(role='user',content=f'Action round {step+1} of {state["max_steps"]}.')]
+    if ngs.enabled(cfg) and step < 8:
+        context = [*context, dict(role='user', content=(
+            f'Action round {step+1} of {state["max_steps"]}. During the first 8 rounds, prefer gathering discriminating evidence. '
+            'Use ReturnAnswer early if the available evidence already suffices.'))]
     seed=cfg.mac_seed+int(hashlib.sha256((session+str(step)).encode()).hexdigest()[:8],16)
     def emit(kind,**data):
         if env.get('logger'):
@@ -2024,8 +2036,10 @@ async def choose(state, config, messages):
                   key_frame_video_indices=list(env.get('key_frame_video_idx') or []))
     access.update(key_frame_count=len(env.get('key_frames',[])),reference_image_count=len(env.get('ref_images',[])))
     async def grade(pool,phase):
-        return await ngs.grade(client,cfg,session,state,pool,access,emit,phase)
-    candidates=[]; checks=[]
+        if ngs.enabled(cfg):
+            return await ngs.grade(client,cfg,session,state,pool,access,emit,phase)
+        return await evaluate(client,cfg,session,prepare(state,pool,cfg,access),[c['candidate_id'] for c in pool],emit,phase)
+    candidates=[]; checks=[]; anchor=None
     def accept(raw, meta):
         if raw.strip() == ABSTAIN and not meta.get('output_truncated'):
             checks.append(dict(status='abstained'))
@@ -2043,22 +2057,44 @@ async def choose(state, config, messages):
         checks.append(dict(status='valid', candidate_id=candidate['candidate_id']))
         return candidate
 
-    instruction = ('Propose four distinct useful alternative next actions for the SAME current state in ONE reply. '
-        'Wrap EACH separate native four-section Markdown response in <candidate> and </candidate>. '
-        'Each block needs its own Purpose, Reasoning, Next Goal and exactly one fenced JSON Tool Call. '
-        'Alternatives are mutually exclusive. None has run. Each must use only the current state. '
-        'Return four complete candidate blocks. No text outside the blocks.')
-    raw, _, meta = await draw([*context, dict(role='user', content=instruction)], cfg.mac_temperature, 0, 'candidate_list4')
-    blocks = re.findall(r'<candidate>((?:(?!</?candidate>).)*)</candidate>', raw, re.S)
-    for block in blocks[:4]:
-        if len(re.findall(r'\*\*Purpose\*\*', block, re.I)) != 1:
-            checks.append(dict(status='invalid', error='Expected one native envelope per block'))
-            continue
-        accept(block.strip(), dict(meta, output_truncated=False))
-    if not blocks:
-        checks.append(dict(status='invalid',error='Could not parse any closed candidate blocks'))
-    emit('list_proposal_format', closed_blocks=len(blocks), missing_slots=max(0,4-len(blocks)),
-         truncated=meta.get('output_truncated'), prefix_seed=seed)
+    mode = cfg.mac_proposal_mode
+    if mode == 'list4':
+        instruction = ('Propose four distinct useful alternative next actions for the SAME current state in ONE reply. '
+            'Wrap EACH separate native four-section Markdown response in <candidate> and </candidate>. '
+            'Each block needs its own Purpose, Reasoning, Next Goal and exactly one fenced JSON Tool Call. '
+            'Alternatives are mutually exclusive. None has run. Each must use only the current state. '
+            f'{LIST4_ANSWER_GUIDANCE} Return four complete candidate blocks. No text outside the blocks.')
+        raw, _, meta = await draw([*context, dict(role='user', content=instruction)], cfg.mac_temperature, 0, 'candidate_list4')
+        blocks = re.findall(r'<candidate>((?:(?!</?candidate>).)*)</candidate>', raw, re.S)
+        for block in blocks[:4]:
+            if len(re.findall(r'\*\*Purpose\*\*', block, re.I)) != 1:
+                checks.append(dict(status='invalid', error='Expected one native envelope per block'))
+                continue
+            accept(block.strip(), dict(meta, output_truncated=False))
+        if not blocks:
+            checks.append(dict(status='invalid',error='Could not parse any closed candidate blocks'))
+        emit('list_proposal_format', closed_blocks=len(blocks), missing_slots=max(0,4-len(blocks)),
+             truncated=meta.get('output_truncated'), prefix_seed=seed)
+    elif mode == 'sequential':
+        for i in range(cfg.mac_max_samples):
+            calls=[c['call'] for c in candidates]
+            prompt=context if not i else [*context,dict(role='user',content=diversity_hint(calls))]
+            raw,_,meta=await draw(prompt,cfg.mac_temperature if i else 0,i,'native_candidate')
+            if i and raw.strip()==ABSTAIN and not meta.get('output_truncated'):
+                checks.append(dict(status='abstained'));break
+            try:
+                call=parsed(raw,meta,step,state['instruction'])
+            except ValueError as exc:
+                checks.append(dict(status='invalid',error=str(exc)[:400]));continue
+            if call in calls:
+                checks.append(dict(status='duplicate'));continue
+            candidate=dict(candidate_id=f'c{len(candidates)+1}',call=call,raw=raw)
+            candidates.append(candidate)
+            checks.append(dict(status='valid',candidate_id=candidate['candidate_id']))
+            if not i: anchor=candidate
+            if len(candidates)==cfg.mac_candidate_count:break
+    else:
+        raise ValueError(f'Unknown proposal mode {mode}')
     public=[{k:c[k] for k in ('candidate_id','call')} for c in candidates]
     emit('mac_candidates',checks=checks,candidates=public,sample_count=len(checks))
     logits=[0.0]*len(candidates); details=[]; grades={}; selected=0
@@ -2083,22 +2119,35 @@ async def choose(state, config, messages):
     if trigger:
         packet=dict(trigger=trigger,candidates=public,grades=grades,validation=checks)
         hint=('Review the unexecuted proposals, fallible evaluations and validation errors below. Use actual observations and propose one native four-section Markdown response. '
-              'Put one JSON action in Tool Call. Do not invent observations.\n'+json.dumps(packet,ensure_ascii=False))
-        recovery_temperature = cfg.mac_temperature
+              'Put one JSON action in Tool Call. ReturnAnswer is allowed. Do not invent observations.\n'+json.dumps(packet,ensure_ascii=False))
+        recovery_temperature = cfg.mac_temperature if mode == 'list4' else 0
         raw,_,meta=await draw([*context,dict(role='user',content=hint)],recovery_temperature,cfg.mac_max_samples,'recovery_candidate')
         try:
             repair=dict(candidate_id='R',call=parsed(raw,meta,step,state['instruction']),raw=raw)
         except ValueError as exc:
             emit('recovery_invalid',trigger=trigger,error=str(exc))
-            return '',None,str(exc)
-        winner=repair
-        emit('recovery_selected',trigger=trigger,selected='R',selected_call=repair['call'],
-             evaluated=False,temperature=recovery_temperature)
+            winner=anchor
+            if winner and winner['candidate_id'] not in latest and winner['call']['tool']!='ReturnAnswer':
+                latest=await grade([winner],'recovery_anchor_feedback')
+            if winner is None:
+                return '',None,str(exc)
+        else:
+            if mode == 'list4':
+                winner = repair
+                latest = await grade([repair], 'recovery')
+                emit('recovery_selected', trigger=trigger, selected='R', selected_call=repair['call'],
+                     evaluations=latest, temperature=recovery_temperature)
+            else:
+                pool=([anchor] if anchor else [])+[repair]
+                latest=await grade(pool,'recovery')
+                winner,axes=compare(pool,latest)
+                emit('recovery_comparison',trigger=trigger,candidates=[{k:c[k] for k in ('candidate_id','call')} for c in pool],
+                     evaluations=latest,common_axes=axes,selected=winner['candidate_id'])
     cid=winner['candidate_id']
     emit('mac_decision',candidates=public,selected=cid,initial_selected=candidates[selected]['candidate_id'] if candidates else None,
          base_logits=logits if details else None,scoring=details,base_argmax=candidates[max(range(len(logits)),key=logits.__getitem__)]['candidate_id'] if details else None,
          controlled_probs=softmax(values) if candidates else [],evaluations=grades,recovery=trigger,selected_call=winner['call'])
-    review=dict(step=step,call=winner['call'],grades=latest[cid]) if cid!='R' and winner['call']['tool']!='ReturnAnswer' else None
+    review=dict(step=step,call=winner['call'],grades=latest[cid]) if winner['call']['tool']!='ReturnAnswer' else None
     return winner['raw'],review,None
 ````
 
@@ -2190,15 +2239,6 @@ S_EXAMPLES = {'videomme': 'Judge whether the available evidence is sufficient to
 </details>
 
 <details>
-<summary>mac/ngs.py · FORMAT</summary>
-
-````text
-For each ID return -1, 0, or +1 and one complete English sentence giving the decisive reason. Aim for 6-12 words; use at most 18 words and 140 characters. End with a period. Do not use line breaks, lists, or a chain of reasoning. Return only the required JSON.
-````
-
-</details>
-
-<details>
 <summary>mac/ngs.py · jobs</summary>
 
 ````python
@@ -2209,24 +2249,26 @@ def jobs(state, pool, cfg, access):
     prior = {}
     for record in history:
         prior.setdefault(call_key(record['call']), []).append(record['step'])
-    tool_groups = [[c] for c in tools] if cfg.mac_individual_tool_reviews else [tools]
-    for group in tool_groups:
-        if not group:
-            continue
+    for candidate in tools:
+        group = [candidate]
         common,information,records = input_views(state,group,access)
+        evidence_candidates = [v4_reviews.evidence_call(c) for c in common['candidates']]
+        yield 'evidence', N, {**common, 'candidates': evidence_candidates,
+            'information': [v4_reviews.evidence_call(r) for r in information],
+            'remaining_action_rounds':state['max_steps']-state['step_count']}
         g = {**common, 'history':records, 'available_variables':sorted(state.get('variable_registry',{})),
              'candidates':[{**a,'prior_identical_steps':prior.get(call_key(a['call']),[])} for a in common['candidates']]}
         # Build the API reference only from this group's tools and real history.
         calls = [c['call'] for c in group] + [r['call'] for r in history]
         contract = evaluators.tool_docs([c for c in calls if c['tool'].startswith('tools.')], cfg, state['input_metadata'])
-        yield 'consistency', G+'\n'+FORMAT+'\n'+contract+(
+        yield 'consistency', G+'\n'+contract+(
             '\nvlm.locate(visual_input, question) and vlm.ask_with_thinking(visual_input, question) '
             'both require an image or image list and a question string. They return text. '
             'The runtime clips excess images to 8 for locate and 64 for ask_with_thinking.'), g
     answer_rubric = S_EXAMPLES[cfg.benchmark] if answers and cfg.spatial_protocol == 'v4' else S
     for answer in answers:
         common,information,_ = input_views(state,[answer],access)
-        yield 'sufficiency', answer_rubric+'\n'+FORMAT, {**common,'information':information}
+        yield 'sufficiency', answer_rubric, {**common,'information':information}
 ````
 
 </details>
@@ -2236,44 +2278,143 @@ def jobs(state, pool, cfg, access):
 
 ````python
 async def grade(client,cfg,session,state,pool,access,emit,phase):
+    v4_reviews.validate_route(cfg)
     grades = {c['candidate_id']: {} for c in pool}
     semaphore = asyncio.Semaphore(2)
 
-    async def review(axis,system,user):
-        ids = [c['candidate_id'] for c in user['candidates']]
-        for cid in ids:
-            grades[cid][axis] = None
-        schema = evaluators.schema(ids)
-        reason = schema['json_schema']['schema']['properties']['evaluations']['items']['properties']['reason']
-        reason.update(minLength=1, maxLength=REASON_LIMIT)
+    async def review(axis, rubric, user):
+        candidate, = user['candidates']
+        cid = candidate['candidate_id']
+        grades[cid][axis] = None
         if cfg.mac_evaluator_candidates_last:
-            # Keep the shared observation prefix stable across candidates of this role.
             user = user.copy()
             user['candidates'] = user.pop('candidates')
-        messages = [dict(role='system',content=system),dict(role='user',content=json.dumps(user,ensure_ascii=False))]
         async with semaphore:
-            for attempt in (1,2):
-                raw,_,meta = await client.generate(messages,role_params=cfg.evaluator_params,session_id=session,
-                    usage_session_id=session,response_format=schema,purpose=axis+'_evaluator',return_metadata=True)
+            for attempt in (1, 2):
                 try:
-                    if meta.get('output_truncated') or meta.get('output_empty'):
-                        raise ValueError('Empty or truncated evaluation')
-                    parsed = evaluators.parse_scores(raw,ids)
-                    for row in parsed.values():
-                        text=row['reason'].strip()
-                        if (len(text)>REASON_LIMIT or len(text.split())>18 or not text.endswith('.')
-                                or '\n' in text or '\r' in text
-                                or re.search(r'[。！？!?](?=.)|(?<!\d)\.\s+(?=\S)', text)):
-                            raise ValueError('Expected one short sentence')
-                except (ValueError,TypeError,KeyError) as exc:
-                    emit('evaluator_error',phase=phase,axis=axis,ids=ids,attempt=attempt,error=str(exc))
+                    if cfg.mac_evaluator_backend == 'jev':
+                        row = await v4_reviews.jev_review(cfg, axis, rubric, user, cid, phase, emit)
+                    else:
+                        row = await v4_reviews.vlm_review(client, cfg, session, axis, rubric, user)
+                except (ValueError, KeyError, TypeError) as exc:
+                    emit('evaluator_error', phase=phase, axis=axis, ids=[cid], attempt=attempt,
+                         backend=cfg.mac_evaluator_backend, error=str(exc))
                     continue
-                for cid in ids:
-                    grades[cid][axis] = parsed[cid]
+                grades[cid][axis] = row
                 break
 
-    await asyncio.gather(*(review(*job) for job in jobs(state,pool,cfg,access)))
+    await asyncio.gather(*(review(*job) for job in jobs(state, pool, cfg, access)))
     return grades
+````
+
+</details>
+
+<details>
+<summary>mac/v4_reviews.py · FORMAT</summary>
+
+````text
+Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.
+````
+
+</details>
+
+<details>
+<summary>mac/v4_reviews.py · RESPONSE_FORMAT</summary>
+
+````python
+RESPONSE_FORMAT = {"type": "json_schema", "json_schema": {"name": "action_review", "strict": True,
+    "schema": {"type": "object", "additionalProperties": False,
+               "required": ["score", "evaluation", "suggestion"],
+               "properties": {"score": {"type": "integer", "enum": [-1, 0, 1]},
+                              "evaluation": TEXT_SCHEMA, "suggestion": TEXT_SCHEMA}}}}
+````
+
+</details>
+
+<details>
+<summary>mac/v4_reviews.py · FEEDBACK</summary>
+
+````python
+FEEDBACK = {
+    "evidence": {
+        -1: ("This call offers little relevant new evidence.",
+             "Check the evidence chain and choose a tool that targets a missing observation."),
+        0: ("The expected evidence gain is uncertain.",
+            "Identify what this check could establish beyond the existing observations."),
+        1: ("This call can provide relevant missing evidence.",
+            "Check whether the returned observation actually resolves the gap."),
+    },
+    "consistency": {
+        -1: ("The call appears invalid or exactly repeats a previous call.",
+             "Check the arguments, available variables, and previous calls before selecting another action."),
+        0: ("An execution prerequisite remains uncertain.",
+            "Verify the required input or variable before relying on this call."),
+        1: ("The call appears executable and distinct from earlier calls.",
+            "Inspect its actual result before using it in the answer."),
+    },
+    "sufficiency": {
+        -1: ("The recorded observations do not sufficiently support this answer.",
+             "Check which evidence is missing and gather it before submitting."),
+        0: ("The available record leaves support for this answer uncertain.",
+            "Recheck the relevant visual detail or obtain a targeted observation."),
+        1: ("The recorded observations support this answer.",
+            "Submit the supported answer if it matches the requested quantity or option."),
+    },
+}
+````
+
+</details>
+
+<details>
+<summary>mac/v4_reviews.py · vlm_review</summary>
+
+````python
+async def vlm_review(client, cfg, session, axis, rubric, user):
+    messages = [{"role": "system", "content": rubric + "\n" + FORMAT},
+                {"role": "user", "content": json.dumps(user, ensure_ascii=False)}]
+    raw, _, meta = await client.generate(
+        messages, role_params=cfg.evaluator_params, session_id=session, usage_session_id=session,
+        response_format=RESPONSE_FORMAT, purpose=axis + "_evaluator", return_metadata=True)
+    if meta.get("output_truncated") or meta.get("output_empty"):
+        raise ValueError("Empty or truncated evaluation")
+    return parse_review(raw)
+````
+
+</details>
+
+<details>
+<summary>mac/v4_reviews.py · jev_review</summary>
+
+````python
+async def jev_review(cfg, axis, rubric, user, cid, phase, emit):
+    scores = (-1, 0, 1)
+    options = [f"{score:+d}: {FEEDBACK[axis][score][0]}" for score in scores]
+    request = {"state": user, "rubric": rubric, "options": options}
+    if cfg.enable_logging and cfg.compact_traces:
+        root = cfg.work_dir or 'work_dir/spatial_agent'
+        context = {key: value for key, value in user.items() if key != "candidates"}
+        emit("jev_request", phase=phase, axis=axis, candidate_id=cid, model=JEV_MODEL,
+             rubric_blob=blob(root, rubric), options_blob=blob(root, options),
+             context_blob=blob(root, context), candidates_blob=blob(root, user["candidates"]))
+    async with httpx.AsyncClient(timeout=cfg.llm_timeout_sec, trust_env=False) as http:
+        response = await http.post(cfg.mac_jev_url.rstrip("/") + "/predict", json=request)
+        response.raise_for_status()
+    body = response.json()
+    if (not isinstance(body, dict) or body.get("model") != JEV_MODEL
+            or body.get("checkpoint_id") != JEV_CHECKPOINT or body.get("input_mode") != "text_only"):
+        raise RuntimeError("Unexpected VideoJev checkpoint or input mode")
+    index, probs = body["answer_index"], body["probabilities"]
+    if (type(index) is not int or index not in range(3) or not isinstance(probs, list) or len(probs) != 3
+            or not all(type(x) in (int, float) and math.isfinite(x) and 0 <= x <= 1 for x in probs)
+            or not math.isclose(sum(probs), 1, abs_tol=1e-5)
+            or index != probs.index(max(probs))):
+        raise ValueError("Invalid VideoJev choice or distribution")
+    score = scores[index]
+    emit("jev_score", phase=phase, axis=axis, candidate_id=cid, model=JEV_MODEL,
+         checkpoint_id=JEV_CHECKPOINT, input_mode="text_only", probabilities=dict(zip(scores, probs)),
+         score=score, usage=body.get("usage"))
+    evaluation, suggestion = FEEDBACK[axis][score]
+    return {"score": score, "evaluation": evaluation, "suggestion": suggestion}
 ````
 
 </details>

@@ -604,7 +604,7 @@ class LLMClient:
         """
         params = role_params or self.config.main_params
         api_kwargs = self._build_api_kwargs(params)
-        if seed is None:
+        if seed is None and self.config.decode_seed is not None:
             role = 'planning' if params is self.config.planning_params else purpose
             seed = self._request_seed(usage_session_id,purpose,role)
         if response_format is not None:
@@ -744,8 +744,9 @@ class LLMClient:
         params = role_params or self.config.vlm_params
         api_kwargs = self._build_api_kwargs(params)
 
-        role = 'answer' if params is self.config.general_params else 'tool'
-        api_kwargs['seed'] = self._request_seed(usage_session_id,'vision_query',role)
+        if self.config.decode_seed is not None:
+            role = 'answer' if params is self.config.general_params else 'tool'
+            api_kwargs['seed'] = self._request_seed(usage_session_id,'vision_query',role)
         # Build multimodal message
         user_content: List[Dict[str, Any]] = []
         if image_labels is not None and len(image_labels)!=len(images):
