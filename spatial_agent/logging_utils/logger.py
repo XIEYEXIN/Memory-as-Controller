@@ -32,6 +32,11 @@ class SessionLogger:
 
     def log_step(self, session_id: str, data: Dict[str, Any]) -> None:
         """Append a step event to trace.jsonl."""
+        from spatial_agent.config import get_config
+        if get_config().compact_traces:
+            from spatial_agent.mac.storage import event
+            event(self.work_dir, session_id, data)
+            return
         session_dir = self.get_session_dir(session_id)
         data["timestamp"] = datetime.now(timezone.utc).isoformat()
         path = os.path.join(session_dir, "trace.jsonl")

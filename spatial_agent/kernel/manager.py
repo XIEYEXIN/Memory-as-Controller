@@ -310,7 +310,7 @@ class JupyterKernelManager:
     # Variable introspection
     # ------------------------------------------------------------------
 
-    async def get_variables(self) -> Dict[str, Dict[str, Any]]:
+    async def get_variables(self, include_values: bool = False) -> Dict[str, Dict[str, Any]]:
         """Introspect the kernel namespace and return variable metadata.
 
         Returns a dict: ``var_name -> {type, shape?, dtype?, len?, ...}``.
@@ -361,6 +361,9 @@ for _name in list(globals().keys()):
             _info["size_mb"] = round(_val.nbytes / 1e6, 2)
     except Exception:
         pass
+    if _capture_result_values and _name.startswith('result_'):
+        from spatial_agent.kernel.observation import small_result_value as _small_result_value
+        _info.update(_small_result_value(_val))
     _var_info[_name] = _info
 
 print(_json_mod.dumps(_var_info))
@@ -368,6 +371,7 @@ del _json_mod, _sys_mod, _var_info, _SKIP
 '''
         import json
 
+        introspect_code = '_capture_result_values = '+repr(include_values)+'\n'+introspect_code
         result = await self.execute(introspect_code, timeout=10)
         if result.error:
             return {}

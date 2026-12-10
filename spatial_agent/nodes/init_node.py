@@ -104,24 +104,15 @@ async def init_node(state: AgentState, config: RunnableConfig) -> Dict[str, Any]
         content_parts = []
 
         if key_frames:
-            # Build compact mapping text
-            mapping_lines = []
+            from spatial_agent.llm.frame_mapping import FRAME_INDEX_RULES,key_frame_labels
             n_kf = len(key_frames)
-            if key_frame_list_indices:
-                if n_kf <= 16:
-                    for i, (li, ai) in enumerate(zip(key_frame_list_indices, key_frame_indices)):
-                        mapping_lines.append(_kf_var(i, li, ai))
-                else:
-                    for i in range(5):
-                        li, ai = key_frame_list_indices[i], key_frame_indices[i]
-                        mapping_lines.append(_kf_var(i, li, ai))
-                    mapping_lines.append(f"  ... ({n_kf - 10} more) ...")
-                    for i in range(n_kf - 5, n_kf):
-                        li, ai = key_frame_list_indices[i], key_frame_indices[i]
-                        mapping_lines.append(_kf_var(i, li, ai))
-                mapping_text = "\n".join(mapping_lines)
-            else:
-                mapping_text = ""
+            labels=key_frame_labels(key_frame_indices,key_frame_list_indices,key_frame_video_idx)
+            if len(labels)!=n_kf:
+                raise ValueError('Each displayed key-frame image needs exactly one mapping label')
+            for li,ai,vi in zip(key_frame_list_indices,key_frame_indices,key_frame_video_idx or [0]*n_kf):
+                source=input_images_list[vi-1] if vi else input_images
+                if source[li].frame_index!=ai:
+                    raise ValueError('Displayed frame mapping disagrees with actual kernel input frame IDs')
 
             input_images_label = (
                 f"InputImages_1..{len(input_images_list)} (across {len(input_images_list)} videos)"
@@ -131,14 +122,14 @@ async def init_node(state: AgentState, config: RunnableConfig) -> Dict[str, Any]
                 f"Here are {n_kf} key frames — a visual overview subset of "
                 f"{input_images_label} ({num_total_images} total frames)."
             )
-            if mapping_text:
-                header += f"\nKey frame mapping (context position → variable[index] → video frame):\n{mapping_text}"
+            header += '\nEach following image has its exact sampled-list reference and original frame ID.'
 
             content_parts.append({
                 "type": "text",
                 "text": header,
             })
-            for img in key_frames:
+            for label,img in zip(labels,key_frames):
+                content_parts.append({'type':'text','text':label})
                 content_parts.append({
                     "type": "image_url",
                     "image_url": {"url": image_to_base64_url(img)},
@@ -150,10 +141,12 @@ async def init_node(state: AgentState, config: RunnableConfig) -> Dict[str, Any]
                 "text": (
                     f"Reference images for inline `[reference image #N]` tags "
                     f"in the question ({len(ref_images)} total, 1-indexed). "
-                    f"In your Python code, access them as `RefImages[N-1]`."
+                    + ("In tool-call arguments, access them as `RefImages[N-1]`."
+                     if cfg['agent_config'].executor_type=='react' else "In your Python code, access them as `RefImages[N-1]`.")
                 ),
             })
-            for img in ref_images:
+            for reference_index,img in enumerate(ref_images):
+                content_parts.append({'type':'text','text':f'Reference image #{reference_index+1}: RefImages[{reference_index}]'})
                 content_parts.append({
                     "type": "image_url",
                     "image_url": {"url": image_to_base64_url(img)},

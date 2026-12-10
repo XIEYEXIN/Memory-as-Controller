@@ -117,6 +117,11 @@ class SpatialAgentWorkflow:
 
     def __init__(self, config: SpatialAgentConfig):
         self.config = config
+        if config.controller_mode not in {"react", "memory_controller"}:
+            raise ValueError("controller_mode must be react or memory_controller")
+        if config.controller_mode == "memory_controller":
+            from spatial_agent.mac.controller import validate_config
+            validate_config(config)
         self.llm_client = LLMClient(config)
         self.logger = SessionLogger(config.work_dir or "work_dir/spatial_agent")
         self._kernel_pool = KernelPool(
@@ -130,12 +135,15 @@ class SpatialAgentWorkflow:
         graph = StateGraph(AgentState)
 
         graph.add_node("init_node", init_node)
-        graph.add_node("plan_node", plan_node)
+        from spatial_agent.mac.v3_harness import observed_plan, fresh_terminate
+        v3 = self.config.spatial_protocol == "v3"
+        graph.add_node("plan_node", observed_plan if v3 else plan_node)
         graph.add_node("llm_step_node", llm_step_node)
         graph.add_node("execute_node", execute_node)
-        graph.add_node("feedback_node", feedback_node)
+        from spatial_agent.mac.memory import feedback_with_memory
+        graph.add_node("feedback_node", feedback_with_memory)
         graph.add_node("reflection_node", reflection_node)
-        graph.add_node("force_terminate", force_terminate)
+        graph.add_node("force_terminate", fresh_terminate if v3 else force_terminate)
 
         graph.set_entry_point("init_node")
         graph.add_edge("init_node", "plan_node")
@@ -203,6 +211,14 @@ class SpatialAgentWorkflow:
 
         is_multi_video = bool(image_groups) and len(image_groups) > 1
         num_videos = len(image_groups) if is_multi_video else 1
+        if not is_multi_video and frame_indices and len(frame_indices)!=len(images):
+            raise ValueError('images and frame_indices must align')
+        if frame_indices_groups and len(frame_indices_groups)!=num_videos:
+            raise ValueError('Each input video needs its own frame-index mapping')
+        if is_multi_video and frame_indices_groups:
+            for group,indices in zip(image_groups,frame_indices_groups):
+                if indices and len(indices)!=len(group):
+                    raise ValueError('Video frames and original frame indices must align')
 
         # Select key frames for main LLM context (eagerly loaded for base64 encoding)
         # `key_frame_list_indices` holds the per-input-images index (i.e. into
@@ -213,6 +229,7 @@ class SpatialAgentWorkflow:
         key_frame_list_indices = []
         key_frame_video_idx = []
         num_kf = self.config.num_key_frames
+        from spatial_agent.llm.frame_mapping import select_key_frame_indices
         if num_kf > 0:
             if is_multi_video:
                 # In multi-video mode num_key_frames is the budget PER VIDEO.
@@ -224,12 +241,7 @@ class SpatialAgentWorkflow:
                     n = len(group)
                     if n == 0 or alloc <= 0:
                         continue
-                    if alloc >= n:
-                        local_indices = list(range(n))
-                    elif alloc == 1:
-                        local_indices = [0]
-                    else:
-                        local_indices = [round(i * (n - 1) / (alloc - 1)) for i in range(alloc)]
+                    local_indices = select_key_frame_indices(n,alloc)
                     fi_group = (frame_indices_groups[vi] if frame_indices_groups
                                 and vi < len(frame_indices_groups) else None)
                     for li in local_indices:
@@ -247,10 +259,7 @@ class SpatialAgentWorkflow:
             elif images:
                 n = len(images)
                 k = min(num_kf, n)
-                if k >= n:
-                    selected = list(range(n))
-                else:
-                    selected = [round(i * (n - 1) / (k - 1)) for i in range(k)]
+                selected = select_key_frame_indices(n,k)
                 for idx in selected:
                     img = images[idx]
                     if isinstance(img, str):
@@ -281,9 +290,9 @@ class SpatialAgentWorkflow:
         # never instantiates a concatenated InputImages.
         input_images_list: List[InputImages] = []
         if is_multi_video:
-            for group, fi in zip(image_groups, frame_indices_groups or [None] * num_videos):
+            for video_index,(group, fi) in enumerate(zip(image_groups, frame_indices_groups or [None] * num_videos),1):
                 input_images_list.append(
-                    InputImages(group, fi, max_edge=max_edge, backend=backend)
+                    InputImages(group, fi, max_edge=max_edge, backend=backend,source_name=f'InputImages_{video_index}')
                 )
             input_images = None  # No concatenated InputImages in multi-video mode
         else:
@@ -313,7 +322,7 @@ class SpatialAgentWorkflow:
             metadata = Metadata(
                 is_video=True,
                 fps=None,
-                total_frames=sum(v["num_frames"] for v in videos_meta),
+                total_frames=sum(v["total_frames"] for v in videos_meta),
                 duration_sec=None,
                 num_images=sum(len(g) for g in image_groups),
                 video_source=video_source,
@@ -419,6 +428,7 @@ class SpatialAgentWorkflow:
             "total_answer_attempts": 0,
             "instruction": instruction,
             "input_metadata": metadata.to_dict(),
+            "mac_history": [],
         }
 
         # Each agent step visits ~4-6 LangGraph nodes; the buffer absorbs

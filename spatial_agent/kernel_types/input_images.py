@@ -29,13 +29,16 @@ class InputImages(list):
         frame_indices: Optional[List[int]] = None,
         max_edge: Optional[int] = None,
         backend: str = "pi3",
+        source_name: str = "InputImages",
     ):
         if not frame_indices:
             frame_indices = list(range(len(images)))
+        if len(frame_indices) != len(images):
+            raise ValueError('Sampled images and original frame indices must have the same length')
         wrapped = [
-            img if isinstance(img, FrameImage)
-            else FrameImage(img, idx, max_edge=max_edge, backend=backend)
-            for img, idx in zip(images, frame_indices)
+            FrameImage(img, img.frame_index if isinstance(img,FrameImage) else idx,
+                       max_edge=max_edge, backend=backend,input_reference=f'{source_name}[{i}]')
+            for i,(img, idx) in enumerate(zip(images, frame_indices))
         ]
         super().__init__(wrapped)
 

@@ -4,7 +4,7 @@ import re
 from typing import Any, Dict, List, Optional
 
 
-def _compact_error(error: str, max_len: int = 600) -> str:
+def _compact_error(error: str, max_len: int = 600, include_source: bool = True) -> str:
     """Compact a Jupyter traceback into a concise error message.
 
     Strips ANSI codes, extracts the exception type + message and the
@@ -31,7 +31,7 @@ def _compact_error(error: str, max_len: int = 600) -> str:
         return clean[:max_len]
 
     result = exc_line
-    if source_line:
+    if source_line and include_source:
         result = f"at: {source_line}\n{result}"
 
     if len(result) > max_len:
@@ -208,6 +208,7 @@ class FeedbackCollector:
         final_answer: Optional[Dict] = None,
         condensed: bool = False,
         has_survivors: bool = False,
+        structured_tool_call: bool = False,
     ) -> str:
         """Build the feedback text that becomes the next HumanMessage.
 
@@ -216,7 +217,8 @@ class FeedbackCollector:
           the error line were kept.  Shows survivor summaries and images.
         - **has_survivors=False** (full rollback): all new variables were
           deleted.  Strips variables, images, and tool counts.
-        In both cases the error itself is in the condensed AIMessage.
+        Code histories retain the error in the condensed AIMessage. Structured
+        histories retain JSON there and receive the concrete error here.
         """
         parts = []
         step_idx = step_result.get("step_index", "?")
@@ -228,13 +230,20 @@ class FeedbackCollector:
         full_rollback = error and condensed and not has_survivors
         partial_error = error and condensed and has_survivors
         if full_rollback:
-            parts.append(
-                "\n[ERROR] (see code above)\n"
-                "All variables from this step have been rolled back."
-            )
+            if structured_tool_call:
+                parts.append(f"\n[ERROR] {_compact_error(error, include_source=False)}\n"
+                             "All new variables from this call have been rolled back.")
+            else:
+                parts.append(
+                    "\n[ERROR] (see code above)\n"
+                    "All variables from this step have been rolled back."
+                )
         elif partial_error:
             error_line = _extract_error_line_number(error) if error else None
-            if error_line:
+            if structured_tool_call:
+                parts.append(f"\n[PARTIAL ERROR] {_compact_error(error, include_source=False)}\n"
+                             "Variables created before the failure were kept.")
+            elif error_line:
                 parts.append(
                     f"\n[PARTIAL ERROR] Code errored at line {error_line}. "
                     f"Variables created before the error were kept."
@@ -245,12 +254,21 @@ class FeedbackCollector:
                     "Variables created before the error were kept."
                 )
         elif error:
-            parts.append(f"\n[ERROR] {_compact_error(error)}")
+            parts.append(f"\n[ERROR] {_compact_error(error, include_source=not structured_tool_call)}")
         else:
-            parts.append(f"\n[SUCCESS] Code executed in {exec_time:.2f}s.")
+            label = 'Tool call' if structured_tool_call else 'Code'
+            parts.append(f"\n[SUCCESS] {label} executed in {exec_time:.2f}s.")
 
         # --- Stdout (kept on error — contains VLM answers & debug prints) ---
         stdout = step_result.get("stdout", "").strip()
+        vlm_queries = step_result.get("vlm_queries", [])
+        if structured_tool_call:
+            for query in vlm_queries:
+                # The VLM prints this same answer to stdout. Show it once in
+                # the query section with the actual completion status.
+                block = (f"[VLM Q | {query.get('query_type', '')}] {query.get('question', '')}\n"
+                         f"[VLM A | {query.get('query_type', '')}] {query.get('answer', '')}")
+                stdout = stdout.replace(block.rstrip(), '').strip()
         if stdout:
             max_stdout = 4000
             if len(stdout) > max_stdout:
@@ -282,7 +300,6 @@ class FeedbackCollector:
                 parts.append(f"\n[Warnings]\n{stderr}")
 
         # --- VLM queries (kept on error — shows what VLM perceived) ---
-        vlm_queries = step_result.get("vlm_queries", [])
         if vlm_queries:
             parts.append(f"\n[VLM Queries] ({len(vlm_queries)} queries)")
             for q in vlm_queries:
@@ -290,6 +307,25 @@ class FeedbackCollector:
                 tag = f" [{qtype}]" if qtype else ""
                 parts.append(f"  Q{tag}: {q.get('question', '?')}")
                 parts.append(f"  A{tag}: {q.get('answer', '(no answer)')}")
+                if structured_tool_call and qtype != 'log':
+                    answer = str(q.get('answer') or '')
+                    empty = not answer.strip()
+                    truncated = bool(q.get('output_truncated') or q.get('finish_reason') == 'length')
+                    query_error = q.get('error') or (answer if answer.startswith('[VLM Error]') else None)
+                    flags = []
+                    if query_error:
+                        flags.append('error='+_compact_error(str(query_error), include_source=False))
+                    if empty:
+                        flags.append('empty output')
+                    if truncated:
+                        flags.append('output truncated; answer is incomplete')
+                    if not flags:
+                        flags.append('nonempty output; not marked truncated')
+                    if q.get('finish_reason') is not None:
+                        flags.append('finish_reason='+str(q['finish_reason']))
+                    if q.get('input_truncated'):
+                        flags.append(f"input images truncated: {q.get('num_images', '?')}/{q.get('requested_num_images', '?')} used")
+                    parts.append('  Status: '+'; '.join(flags))
                 parts.append("")
 
         # --- Variable changes ---

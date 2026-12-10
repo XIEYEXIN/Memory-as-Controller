@@ -12,13 +12,16 @@ import asyncio
 import base64
 import threading
 from collections import defaultdict
+from functools import wraps
 import io
 import json
+import hashlib
 import logging
 import os
 import random
 import time
 import urllib.request
+import httpx
 from typing import Any, Dict, List, Optional, Tuple
 
 from openai import (
@@ -47,6 +50,23 @@ _UNHEALTHY_COOLDOWN_SEC = 60.0
 
 # Startup health check timeout per endpoint
 _HEALTH_CHECK_TIMEOUT_SEC = 3
+
+
+def request_deadline(setting):
+    """Bound tokenization, connection retries and completion together on v3."""
+    def decorate(method):
+        @wraps(method)
+        async def wrapped(self, *args, **kwargs):
+            if self.config.spatial_protocol != 'v3':
+                return await method(self, *args, **kwargs)
+            seconds = getattr(self.config, setting)
+            try:
+                async with asyncio.timeout(seconds):
+                    return await method(self, *args, **kwargs)
+            except TimeoutError as exc:
+                raise TimeoutError(f"{method.__name__} timed out within its {seconds}s request budget") from exc
+        return wrapped
+    return decorate
 
 
 def image_to_base64_url(img: Image.Image, max_size: int = 1024) -> str:
@@ -95,6 +115,7 @@ class LLMClient:
 
     def __init__(self, config: SpatialAgentConfig):
         self.config = config
+        self._decode_calls = defaultdict(int)
         self._model = config.llm_model
         self._endpoints: List[str] = []
         self._api_key = (
@@ -364,6 +385,7 @@ class LLMClient:
             client = AsyncOpenAI(
                 api_key=self._api_key,
                 base_url=endpoint,
+                timeout=httpx.Timeout(self.config.llm_timeout_sec, connect=30.0),
             )
             self._client_pool[endpoint] = client
         return client
@@ -454,6 +476,18 @@ class LLMClient:
     # API kwargs builder
     # ------------------------------------------------------------------
 
+    def _request_seed(self, session, purpose, role):
+        if not session:
+            raise ValueError("Seeded decoding requires the benchmark sample ID")
+        # Role-local indices advance once per logical call, outside transport retries.
+        key = (str(session), purpose, role)
+        with self._usage_lock:
+            index = self._decode_calls[key]
+            self._decode_calls[key] += 1
+        fields = [self.config.decode_seed, self.config.benchmark, *key, index]
+        digest = hashlib.sha256(json.dumps(fields, separators=(',', ':')).encode()).digest()
+        return int.from_bytes(digest[:4], 'big')
+
     def _build_api_kwargs(self, params: LLMRoleParams) -> Dict[str, Any]:
         """Build kwargs for chat.completions.create from role params.
 
@@ -474,7 +508,7 @@ class LLMClient:
             kwargs["presence_penalty"] = params.presence_penalty
 
         # vLLM-specific params via extra_body
-        if self._is_vllm:
+        if self._is_vllm or params.enable_thinking is not None:
             extra_body: Dict[str, Any] = {}
             if params.top_k is not None:
                 extra_body["top_k"] = params.top_k
@@ -541,6 +575,7 @@ class LLMClient:
     # Main agent generation (TEXT-ONLY, no images)
     # ------------------------------------------------------------------
 
+    @request_deadline("llm_timeout_sec")
     async def generate(
         self,
         messages: List[Dict[str, Any]],
@@ -548,6 +583,10 @@ class LLMClient:
         max_retries: int = 5,
         session_id: Optional[str] = None,
         usage_session_id: Optional[str] = None,
+        response_format: Optional[dict] = None,
+        seed: Optional[int] = None,
+        purpose: str = "native",
+        return_metadata: bool = False,
     ) -> Tuple[str, Optional[str]]:
         """LLM call for the main agent.
 
@@ -565,6 +604,19 @@ class LLMClient:
         """
         params = role_params or self.config.main_params
         api_kwargs = self._build_api_kwargs(params)
+        if params.temperature <= 0:
+            raise ValueError("Three-seed generation requires positive temperature")
+        if seed is None:
+            role = 'planning' if params is self.config.planning_params else purpose
+            seed = self._request_seed(usage_session_id, purpose, role)
+        if response_format is not None:
+            api_kwargs['response_format'] = response_format
+        if seed is not None:
+            api_kwargs['seed'] = seed
+        from spatial_agent.mac.scoring import check_budget
+        api_kwargs['max_tokens'] = await check_budget(
+            self, messages, params.max_tokens, api_kwargs.get('extra_body'), allow_adapt=True,
+            session=usage_session_id, purpose=purpose)
 
         # Proactive re-discovery before picking endpoint
         await self._maybe_rediscover()
@@ -586,7 +638,7 @@ class LLMClient:
                             messages=messages,
                             **api_kwargs,
                         ),
-                        timeout=600,
+                        timeout=self.config.llm_timeout_sec,
                     )
                 except self._RETRYABLE_ERRORS as exc:
                     last_exc = exc
@@ -629,17 +681,20 @@ class LLMClient:
                 self._record_usage(usage_session_id, response)
                 choice = response.choices[0]
                 content = choice.message.content or ""
-                reasoning = getattr(choice.message, "reasoning_content", None)
-
-                if not content.strip() and reasoning:
-                    logger.info(
-                        "[LLMClient] content is empty, falling back to reasoning_content"
-                    )
-                    content = reasoning
+                reasoning = (getattr(choice.message, "reasoning_content", None)
+                             or getattr(choice.message, "reasoning", None))
+                # Incomplete thinking is not a generated action or answer.
+                from spatial_agent.mac.storage import api_event
+                api_event(self.config, usage_session_id, messages, api_kwargs, response, purpose)
 
                 content, reasoning = self._fixup_gemma_thinking(
                     content, reasoning,
                 )
+                if return_metadata:
+                    return content, reasoning, dict(finish_reason=choice.finish_reason,
+                        output_empty=not bool(content.strip()),
+                        output_truncated=choice.finish_reason=='length',
+                        usage=response.usage.model_dump() if response.usage else None)
                 return content, reasoning
 
             # All quick retries exhausted
@@ -670,6 +725,7 @@ class LLMClient:
     # Isolated VLM session (for vlm.locate / vlm.ask_with_thinking)
     # ------------------------------------------------------------------
 
+    @request_deadline("vlm_query_timeout_sec")
     async def generate_vision_query(
         self,
         images: List[Image.Image],
@@ -678,6 +734,8 @@ class LLMClient:
         role_params: Optional[LLMRoleParams] = None,
         session_id: Optional[str] = None,
         usage_session_id: Optional[str] = None,
+        return_metadata: bool = False,
+        image_labels: Optional[List[str]] = None,
     ) -> str:
         """Isolated VLM call: images + question -> text answer.
 
@@ -688,9 +746,19 @@ class LLMClient:
         params = role_params or self.config.vlm_params
         api_kwargs = self._build_api_kwargs(params)
 
+        if params.temperature <= 0:
+            raise ValueError("Three-seed vision decoding requires positive temperature")
+        # general_params is used for direct and fallback answers, tool VLMs use a separate stream.
+        role = 'answer' if params is self.config.general_params else 'tool'
+        api_kwargs['seed'] = self._request_seed(usage_session_id, 'vision_query', role)
+
         # Build multimodal message
         user_content: List[Dict[str, Any]] = []
-        for img in images:
+        if image_labels is not None and len(image_labels)!=len(images):
+            raise ValueError('Each isolated VLM image needs exactly one source label')
+        for index,img in enumerate(images):
+            if image_labels is not None:
+                user_content.append({'type':'text','text':image_labels[index]})
             user_content.append({
                 "type": "image_url",
                 "image_url": {"url": image_to_base64_url(img)},
@@ -701,6 +769,10 @@ class LLMClient:
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": user_content})
+        from spatial_agent.mac.scoring import check_budget
+        api_kwargs['max_tokens'] = await check_budget(
+            self, messages, params.max_tokens, api_kwargs.get('extra_body'), allow_adapt=True,
+            session=usage_session_id, purpose='vision_query')
 
         # Proactive re-discovery before picking endpoint
         await self._maybe_rediscover()
@@ -765,10 +837,10 @@ class LLMClient:
                 self._record_usage(usage_session_id, response)
                 choice = response.choices[0]
                 content = choice.message.content or ""
-                reasoning = getattr(choice.message, "reasoning_content", None)
-
-                if not content.strip() and reasoning:
-                    content = reasoning
+                reasoning = (getattr(choice.message, "reasoning_content", None)
+                             or getattr(choice.message, "reasoning", None))
+                from spatial_agent.mac.storage import api_event
+                api_event(self.config, usage_session_id, messages, api_kwargs, response, 'vision_query')
 
                 # Fix Gemma-4 thinking leak (skip_special_tokens strips
                 # channel delimiters before the reasoning parser sees them).
@@ -778,6 +850,10 @@ class LLMClient:
                 # embed directly in content instead of reasoning_content.
                 content = LLMResponseValidator._strip_thinking(content)
 
+                if return_metadata:
+                    return content, dict(finish_reason=choice.finish_reason,
+                        output_empty=not bool(content.strip()),
+                        output_truncated=choice.finish_reason=='length')
                 return content
 
             # All quick retries exhausted

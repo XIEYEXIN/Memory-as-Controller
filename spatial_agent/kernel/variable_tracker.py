@@ -39,7 +39,7 @@ class VariableTracker:
         if "frame_indices" in info:
             fi = info["frame_indices"]
             if len(fi) > 6:
-                fi_str = f"[{fi[0]}..{fi[-1]}] ({len(fi)} frames)"
+                fi_str = f"{fi[:3]} ... {fi[-3:]} ({len(fi)} frame IDs; middle omitted)"
             else:
                 fi_str = str(fi)
             parts.append(f"frames={fi_str}")
@@ -52,6 +52,11 @@ class VariableTracker:
             else:
                 keys_str = str(keys)
             parts.append(f"keys={keys_str}")
+        if 'value' in info:
+            parts.append(f"value={info['value']!r}")
+        for key in ('description','labels','num_objects','metric_scale'):
+            if key in info:
+                parts.append(f'{key}={info[key]!r}')
 
         return ", ".join(parts)
 
@@ -59,6 +64,7 @@ class VariableTracker:
     def check_large_variables(
         variables: Dict[str, Dict[str, Any]],
         max_size_mb: int = 500,
+        allow_code_cleanup: bool = True,
     ) -> List[str]:
         """Return warning strings for variables exceeding the size limit."""
         warnings = []
@@ -67,6 +73,7 @@ class VariableTracker:
             if size_mb > max_size_mb:
                 warnings.append(
                     f"Variable '{name}' is {size_mb:.1f}MB (limit: {max_size_mb}MB). "
-                    f"Consider deleting it with `del {name}` after extracting needed data."
+                    + (f"Consider deleting it with `del {name}` after extracting needed data."
+                     if allow_code_cleanup else 'Avoid duplicating this large result; use bounded tool inputs.')
                 )
         return warnings

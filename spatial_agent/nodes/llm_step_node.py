@@ -1,10 +1,12 @@
 """llm_step_node: calls the LLM, validates structured response, extracts code.
 
 The first user message may contain key frame images (sighted mode).
-Subsequent messages are text-only.
+Subsequent tool feedback can also contain inline images from show.
 """
 
 import asyncio
+import json
+import httpx
 import logging
 import re
 from typing import Any, Dict
@@ -30,17 +32,38 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
     llm_client = cfg["llm_client"]
     logger = cfg.get("logger")
 
-    # Build messages for the LLM (text-only, no images)
+    # Preserve the text and multimodal parts of the live conversation.
     messages = _state_messages_to_openai(state["messages"])
 
+    review = None
+    invalid = None
     try:
         agent_config = cfg["agent_config"]
-        raw_text, reasoning = await llm_client.generate(
-            messages, role_params=agent_config.main_params,
-            session_id=state["session_id"],
-            usage_session_id=state["session_id"],
-        )
+        if agent_config.controller_mode == "memory_controller" and agent_config.spatial_protocol == "v3":
+            from spatial_agent.mac.v3_controller import choose
+            raw_text, review, invalid = await choose(state, config, messages)
+            reasoning = None
+        elif agent_config.controller_mode == "memory_controller":
+            from spatial_agent.mac.controller import propose_and_select
+            raw_text, reasoning = await propose_and_select(state, config, messages)
+        else:
+            raw_text, reasoning = await llm_client.generate(
+                messages, role_params=agent_config.main_params,
+                session_id=state["session_id"],
+                usage_session_id=state["session_id"],
+            )
     except Exception as exc:
+        from spatial_agent.mac.scoring import ContextBudgetError, ScoringProtocolError
+        from openai import APIConnectionError, APITimeoutError, APIStatusError
+        if isinstance(exc, (ContextBudgetError, ScoringProtocolError,
+                            APIConnectionError, APITimeoutError, APIStatusError,
+                            httpx.RequestError, httpx.HTTPStatusError)):
+            if logger:
+                logger.log_step(state['session_id'], dict(event_type='infrastructure_or_budget_error',
+                    step_index=state['step_count'], error_type=type(exc).__name__, error=str(exc)))
+            raise
+        if agent_config.spatial_protocol == "v3":
+            raise
         # LLM call failed entirely (timeout, connection error, API error)
         error_msg = f"LLM call failed: {type(exc).__name__}: {exc}"
         _logger.warning("[llm_step_node] %s (step %d)", error_msg, state["step_count"])
@@ -69,6 +92,8 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
     # Validate structured response (code agent: markdown+code; react: markdown+JSON tool call)
     executor_type = getattr(agent_config, "executor_type", "code")
     try:
+        if invalid:
+            raise ValueError(invalid)
         if executor_type == "react":
             parsed = ReactResponseValidator.validate(raw_text, step=state["step_count"])
         else:
@@ -106,11 +131,13 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         "next_goal": parsed.next_goal,
         "code": parsed.code,
     }
+    if executor_type == "react":
+        clean = LLMResponseValidator._strip_thinking(raw_text) or raw_text
+        envelope = ReactResponseValidator._parse_markdown_schema(clean)
+        response_dict["tool_call"] = json.loads(envelope["tool_call"])
 
-    # Build AI message with structured content. In ReAct mode, echo the
-    # translated code as a python fence too — the original tool-call JSON is
-    # preserved in parsed.raw_content and in the trace log, but downstream
-    # reasoning (reflection, planning rehydration) reads code fences.
+    # Code and legacy ReAct histories use the internal Python form. Current
+    # structured runs keep the original Markdown + JSON instead.
     body_label = "Tool Call (translated)" if executor_type == "react" else "Code"
     ai_content = (
         f"**Purpose**: {parsed.purpose}\n"
@@ -118,6 +145,9 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         f"**Next Goal**: {parsed.next_goal}\n"
         f"**{body_label}**:\n```python\n{parsed.code}\n```"
     )
+    if executor_type == "react" and agent_config.structured_json_history:
+        from spatial_agent.mac.format import format_response
+        ai_content = format_response(response_dict)
     ai_msg = AIMessage(content=ai_content)
 
     if logger:
@@ -130,6 +160,7 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         })
 
     return {
+        **({"selected_reviews": [*state.get("selected_reviews", []), review][-2:]} if review else {}),
         "messages": [ai_msg],
         "current_llm_response": response_dict,
         "failure_count": 0,  # reset on success
@@ -148,8 +179,7 @@ def _state_messages_to_openai(messages) -> list:
         else:
             role = "user"
 
-        # Preserve multimodal content (list of content parts) as-is;
-        # only the first user message may contain image_url parts.
+        # Preserve images in both the initial user message and later feedback.
         if isinstance(msg.content, (str, list)):
             content = msg.content
         else:

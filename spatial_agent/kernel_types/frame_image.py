@@ -17,9 +17,9 @@ of frames upfront when only a few are actually used by the agent.
 class FrameImage:
     """PIL Image wrapper that carries a frame_index.  Supports lazy loading from path."""
 
-    __slots__ = ("_image", "_path", "_max_edge", "_backend", "frame_index")
+    __slots__ = ("_image", "_path", "_max_edge", "_backend", "frame_index", "input_reference")
 
-    def __init__(self, image_or_path, frame_index: int, max_edge=None, backend: str = "pi3"):
+    def __init__(self, image_or_path, frame_index: int, max_edge=None, backend: str = "pi3", input_reference=None):
         if isinstance(image_or_path, FrameImage):
             self._image = image_or_path._image
             self._path = image_or_path._path
@@ -36,6 +36,7 @@ class FrameImage:
             self._max_edge = max_edge
             self._backend = backend
         self.frame_index = frame_index
+        self.input_reference = input_reference
 
     @property
     def image(self):
@@ -54,15 +55,15 @@ class FrameImage:
 
     def __getattr__(self, name):
         # Guard against recursion during unpickling (slots not yet set)
-        if name in ("_image", "_path", "_max_edge", "_backend", "frame_index"):
+        if name in ("_image", "_path", "_max_edge", "_backend", "frame_index", "input_reference"):
             raise AttributeError(name)
         return getattr(self.image, name)
 
     def __reduce__(self):
         # Prefer pickling path (lightweight) over loaded image
         if self._path is not None:
-            return (FrameImage, (self._path, self.frame_index, self._max_edge, self._backend))
-        return (FrameImage, (self._image, self.frame_index, self._max_edge, self._backend))
+            return (FrameImage, (self._path, self.frame_index, self._max_edge, self._backend, self.input_reference))
+        return (FrameImage, (self._image, self.frame_index, self._max_edge, self._backend, self.input_reference))
 
     def __repr__(self):
         if self._image is not None:

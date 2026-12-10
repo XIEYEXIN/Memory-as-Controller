@@ -10,6 +10,7 @@ Usage::
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import shutil
@@ -90,15 +91,34 @@ async def worker(workflow, benchmark, sample, predictions, pred_file, semaphore,
             )
             answer_text = run_result.get("final_answer", {}).get("text", "")
         except Exception as exc:
+            from spatial_agent.mac.scoring import ContextBudgetError
+            if (isinstance(exc, ContextBudgetError) and
+                getattr(getattr(workflow, 'config', None), 'continue_on_context_exhaustion', False)):
+                # No prediction, score or invented answer. Preserve trace and let
+                # the batch proceed to independent samples using a fresh kernel reset.
+                async with lock:
+                    with open(os.path.join(workflow.config.work_dir, 'unscored.jsonl'), 'a') as handle:
+                        handle.write(json.dumps(dict(sample_id=str(sid),
+                            status='context_exhausted_unscored', error=str(exc))) + '\n')
+                workflow.llm_client.pop_session_usage(str(sid))
+                print(f'[Unscored] Sample {sid}: {exc}')
+                return
             import traceback
             print(f"[Error] Sample {sid}: {exc}")
             traceback.print_exc()
-            answer_text = ""
+            # Model format/tool failures already have native feedback paths.
+            # An exception escaping the workflow is an interrupted task, not
+            # an empty model prediction to silently score and continue.
+            raise
 
         async with lock:
             predictions[sid] = answer_text
             gt = getattr(sample, "answer", None)
             entry = {"sample_id": str(sid), "content": answer_text}
+            if run_result:
+                entry['termination_reason'] = run_result.get('termination_reason')
+                entry['forced'] = run_result.get('termination_reason') != 'completed'
+                entry['step_count'] = run_result.get('step_count')
             if gt is not None:
                 entry["ground_truth"] = str(gt)
             score = benchmark.evaluate_single(sample, answer_text)
@@ -123,6 +143,11 @@ async def worker(workflow, benchmark, sample, predictions, pred_file, semaphore,
                     )
                 except Exception:
                     pass
+            if workflow.config.compact_traces:
+                from pathlib import Path
+                session = Path(workflow.config.work_dir)/('session-'+str(sid))
+                for media_name in ('show_images', 'vlm_queries', 'images'):
+                    shutil.rmtree(session/media_name, ignore_errors=True)
 
 
 async def main():
@@ -176,6 +201,21 @@ async def main():
 
     print(f"Benchmark: {benchmark.__class__.__name__} ({len(benchmark)} samples)")
 
+    # Freeze actual selected IDs/order and question/options identity, not merely
+    # the random seed. No labels enter this cohort or the model context.
+    cohort = [{"sample_id": str(s.sample_id), "input_sha256": hashlib.sha256(
+        json.dumps(dict(question=s.question, choices=getattr(s, 'choices', None),
+            instruction_suffix=benchmark.data_specific_prompt, video=getattr(s, 'video', None)),
+            ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()} for s in benchmark]
+    cohort_path = os.path.join(config.work_dir, 'cohort.json')
+    if os.path.exists(cohort_path):
+        with open(cohort_path) as f:
+            if json.load(f) != cohort:
+                raise RuntimeError('Selected question IDs/order/content changed; use a new output directory')
+    else:
+        with open(cohort_path, 'w') as f:
+            json.dump(cohort, f, indent=2)
+
     pred_file = os.path.join(config.work_dir, "predictions.jsonl")
     completed_ids = set()
     if args.resume and os.path.exists(pred_file):
@@ -196,7 +236,11 @@ async def main():
                 shutil.rmtree(os.path.join(config.work_dir, entry), ignore_errors=True)
 
     from spatial_agent.workflow import SpatialAgentWorkflow
-    workflow = SpatialAgentWorkflow(config)
+    if config.controller_mode == "notool":
+        from spatial_agent.mac.notool import NoToolWorkflow
+        workflow = NoToolWorkflow(config)
+    else:
+        workflow = SpatialAgentWorkflow(config)
 
     semaphore = asyncio.Semaphore(config.concurrency)
     lock = asyncio.Lock()
@@ -206,16 +250,32 @@ async def main():
         for sid in completed_ids:
             predictions[sid] = ""  # placeholder
 
+    if args.resume:
+        terminal_path = os.path.join(config.work_dir, "unscored.jsonl")
+        if os.path.isfile(terminal_path):
+            with open(terminal_path) as terminal:
+                completed_ids.update(str(row["sample_id"]) for row in map(json.loads, terminal)
+                                     if row["status"] == "context_exhausted_unscored")
+
     tasks = []
     for sample in benchmark:
         if str(sample.sample_id) in completed_ids:
             continue
         tasks.append(
-            worker(workflow, benchmark, sample, predictions, pred_file, semaphore, lock)
+            asyncio.create_task(worker(workflow, benchmark, sample, predictions, pred_file, semaphore, lock))
         )
 
     if tasks:
-        await tqdm.gather(*tasks, desc=f"Evaluating {benchmark.__class__.__name__}")
+        try:
+            await tqdm.gather(*tasks, desc=f"Evaluating {benchmark.__class__.__name__}")
+        except BaseException:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await workflow.llm_client.close()
+            if hasattr(workflow, "_kernel_pool"):
+                await workflow._kernel_pool.shutdown_all()
+            raise
     else:
         print("All samples already completed.")
 
@@ -229,9 +289,28 @@ async def main():
                 except Exception:
                     pass
 
-    results = benchmark.evaluate(all_preds, output_dir=config.work_dir)
+    if config.continue_on_context_exhaustion:
+        import copy
+        # Keep native scoring rules, but never score an interrupted sample as
+        # an empty answer. The original cohort remains frozen and visible.
+        completed = {str(sid) for sid in all_preds}
+        missing = [str(s.sample_id) for s in benchmark.data if str(s.sample_id) not in completed]
+        with open(os.path.join(config.work_dir, 'completion_status.json'), 'w') as handle:
+            json.dump(dict(complete=not missing, committed=len(completed),
+                           cohort_size=len(benchmark.data), unscored_sample_ids=missing), handle, indent=2)
+        submitted_benchmark = copy.copy(benchmark)
+        submitted_benchmark.data = [s for s in benchmark.data if str(s.sample_id) in completed]
+        if submitted_benchmark.data:
+            submitted_benchmark.evaluate(all_preds, output_dir=config.work_dir)
+        if missing:
+            print(f'INCOMPLETE: {len(missing)} unsubmitted samples remain unscored; see completion_status.json')
+    else:
+        benchmark.evaluate(all_preds, output_dir=config.work_dir)
 
-    workflow.shutdown()
+    if config.controller_mode == "notool":
+        await workflow.llm_client.close()
+    else:
+        workflow.shutdown()
 
     print(f"\nResults saved to: {config.work_dir}")
 

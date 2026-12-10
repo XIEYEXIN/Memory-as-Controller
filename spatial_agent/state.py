@@ -52,6 +52,7 @@ class StepResult(TypedDict):
     error: Optional[str]  # None on success; traceback string on failure
     new_variables: Dict[str, str]  # var_name -> summary string
     vlm_queries: List[VLMQuery]  # VLM queries made during this step
+    tool_query_metadata: List[Dict[str, Any]]  # actual kernel-side VLM output status
     tool_call_count: int  # number of tools.X calls in this cell
     execution_time_sec: float
 
@@ -110,3 +111,7 @@ class AgentState(TypedDict):
     instruction: str
     input_metadata: Dict[str, Any]
     # fps, total_frames, is_video, duration_sec, num_images
+
+    # Actual executed tool calls only; proposals never enter this memory.
+    selected_reviews: List[Dict[str, Any]]
+    mac_history: List[Dict[str, Any]]

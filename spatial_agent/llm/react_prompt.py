@@ -11,14 +11,12 @@ from typing import Any, Dict, List, Optional
 
 from spatial_agent.llm.prompt_common import (
     build_input_description,
-    coordinate_system_section,
-    evidence_hierarchy_section,
     resolve_section,
-    return_answer_section,
-    robust_computation_section,
-    vlm_api_section,
     warn_unknown_sections,
 )
+from spatial_agent.llm.react_sections import (coordinate_system_section, evidence_hierarchy_section,
+    return_answer_section, robust_computation_section, vlm_api_section, tool_docs as structured_tool_docs)
+from spatial_agent.llm.frame_mapping import FRAME_INDEX_RULES, key_frame_labels
 
 
 REACT_PROMPT_SECTIONS = {
@@ -93,37 +91,10 @@ def build_react_system_prompt(
     input_desc = build_input_description(metadata)
     sighted = key_frame_indices is not None and len(key_frame_indices) > 0
 
-    def _kf_var_name(pos: int) -> str:
-        if is_multi_video and key_frame_video_idx and pos < len(key_frame_video_idx):
-            v = key_frame_video_idx[pos]
-            if v:
-                return f"InputImages_{v}"
-        return "InputImages"
-
     _kf_mapping_text = ""
-    if sighted and key_frame_list_indices:
-        _kf_lines = []
-        n_kf = len(key_frame_indices)
-        if n_kf <= 16:
-            for i, (li, ai) in enumerate(
-                zip(key_frame_list_indices, key_frame_indices)
-            ):
-                _kf_lines.append(
-                    f"  Key frame #{i+1} → {_kf_var_name(i)}[{li}] (video frame {ai})"
-                )
-        else:
-            for i in range(5):
-                li, ai = key_frame_list_indices[i], key_frame_indices[i]
-                _kf_lines.append(
-                    f"  Key frame #{i+1} → {_kf_var_name(i)}[{li}] (video frame {ai})"
-                )
-            _kf_lines.append(f"  ... ({n_kf - 10} more) ...")
-            for i in range(n_kf - 5, n_kf):
-                li, ai = key_frame_list_indices[i], key_frame_indices[i]
-                _kf_lines.append(
-                    f"  Key frame #{i+1} → {_kf_var_name(i)}[{li}] (video frame {ai})"
-                )
-        _kf_mapping_text = "\n".join(_kf_lines)
+    if sighted:
+        key_frame_labels(key_frame_indices, key_frame_list_indices, key_frame_video_idx)
+        _kf_mapping_text = 'The complete mapping is attached beside each image in the first user message.'
 
     if sighted:
         num_kf = len(key_frame_indices)
@@ -173,6 +144,7 @@ def build_react_system_prompt(
     )
     if tool_docs:
         aggregated_tool_docs += "\n" + tool_docs
+    aggregated_tool_docs = structured_tool_docs(aggregated_tool_docs)
 
     # ---------- sections ----------
 
@@ -182,6 +154,7 @@ def build_react_system_prompt(
         "**one at a time**. You do NOT write free-form Python code — every "
         "step is a single structured tool call whose result is captured in a "
         "persistent Jupyter kernel and named `result_<step>` for later use."
+        " Small returned values appear in execution feedback; ReturnAnswer submits and ends the session."
     )
 
     _response_format = (
@@ -248,8 +221,8 @@ def build_react_system_prompt(
         "multiple steps, storing intermediates as `result_<step>` and "
         "referencing them in subsequent calls.\n"
         "- **No free-form code.** If you attempt to embed expressions like "
-        "`np.argmax(x)` inside an arg, the call is rejected with a parse "
-        "error. Use the provided `tools.*` methods to obtain values.\n"
+        "`np.argmax(x)` inside an arg, they are not executed as Python and "
+        "cannot produce a computed argument. Use the provided `tools.*` methods to obtain values.\n"
         "- **Inspect images with `show`.** Example: "
         "`{\"tool\": \"show\", \"args\": {\"image\": \"InputImages[13]\"}}`. "
         "The kwarg name is flexible (`image`, `images`, `visual_input`). "
@@ -283,7 +256,7 @@ def build_react_system_prompt(
             "## Workflow — SINGLE-TURN MODE\n"
             "You have **exactly ONE tool call** — there is no next step. "
             "Your one call MUST be `ReturnAnswer(...)` with your final "
-            "answer, after whatever single evidence call you choose. "
+            "answer using the required JSON format and the supplied observations. "
             "If you do not call `ReturnAnswer`, the system force-terminates."
         )
     else:
@@ -330,7 +303,12 @@ def build_react_system_prompt(
         + _num_videos_suffix
         + "\n"
         + (_multi_video_section if _multi_video_section else "")
+        + '\n' + FRAME_INDEX_RULES
     )
+    if is_multi_video:
+        _session_input += ('\nOriginal frame IDs are video-relative. Keep each ID with its InputImages_N source. '
+            'The Time tool has one configured FPS and cannot convert timestamps for different videos '
+            'when Metadata.fps is unset; use the per-video metadata to interpret their frame IDs.')
 
     # Reference images — appended only when the sample carries them, so
     # samples without ref images produce byte-identical prompt output.

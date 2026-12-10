@@ -1,4 +1,35 @@
 {
   "benchmark": "vsibench_unbiased",
-  "executor_type": "react"
+  "executor_type": "react",
+  "controller_mode": "react",
+  "structured_json_history": true,
+  "max_steps": 30,
+  "max_failures": 30,
+  "max_tool_calls": -1,
+  "enable_planning": true,
+  "enable_reflection": false,
+  "tools_to_use": [
+    "Reconstruct",
+    "SAM3"
+  ],
+  "reconstruct_backend": "da3",
+  "reconstruct_max_frames": 64,
+  "num_key_frames": 32,
+  "image_max_long_edge": 768,
+  "max_show_images_per_session": 32,
+  "concurrency": 1,
+  "timeout_sec": 1800,
+  "vlm_query_timeout_sec": 1200,
+  "llm_timeout_sec": 3600,
+  "context_window": 65536,
+  "context_margin": 256,
+  "enforce_context_budget": true,
+  "compact_traces": true,
+  "generate_report": false,
+  "gpu_server": "auto",
+  "spatial_protocol": "v2",
+  "context_output_policy": "adaptive",
+  "context_min_output_tokens": 1024,
+  "continue_on_context_exhaustion": true,
+  "decode_seed": 42
 }

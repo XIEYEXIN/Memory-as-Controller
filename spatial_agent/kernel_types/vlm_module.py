@@ -141,13 +141,19 @@ class VLMModule:
         self._query_counter += 1
         query_id = f"vlm_q_{query_type}_{self._query_counter:04d}"
 
-        images = self._resolve_images(visual_input)
+        from spatial_agent.llm.frame_mapping import query_image_label
+        items=self._resolve_visual_items(visual_input)
+        images=[self._to_pil(item) for item in items]
+        image_labels=[query_image_label(item,i+1) for i,item in enumerate(items)]
+        requested_num_images = len(images)
         truncated = False
         if len(images) > max_images:
             images = images[:max_images]
+            image_labels = image_labels[:max_images]
             truncated = True
 
-        self._save_query_images(query_id, query_type, images)
+        if not getattr(self._llm_client.config, 'compact_traces', False):
+            self._save_query_images(query_id, query_type, images)
 
         try:
             loop = asyncio.get_event_loop()
@@ -163,6 +169,8 @@ class VLMModule:
                         role_params=role_params,
                         session_id=self._session_id,
                         usage_session_id=self._session_id,
+                        return_metadata=True,
+                        image_labels=image_labels,
                     ),
                 ).result()
             else:
@@ -174,10 +182,14 @@ class VLMModule:
                         role_params=role_params,
                         session_id=self._session_id,
                         usage_session_id=self._session_id,
+                        return_metadata=True,
+                        image_labels=image_labels,
                     )
                 )
+            answer, output_meta = answer
         except Exception as exc:
             answer = f"[VLM Error] {exc}"
+            output_meta = {'error_type': type(exc).__name__, 'error': str(exc), 'finish_reason': None, 'output_truncated': False}
 
         source_desc = (
             str(visual_input)
@@ -192,6 +204,10 @@ class VLMModule:
                 "answer": answer,
                 "num_images": len(images),
                 "source": source_desc,
+                "requested_num_images": requested_num_images,
+                "input_truncated": truncated,
+                "image_sources": image_labels,
+                **output_meta,
             }
         )
 
@@ -208,13 +224,17 @@ class VLMModule:
     def _resolve_images(
         self, visual_input: Union[VisualFeedback, Image.Image, List]
     ) -> List[Image.Image]:
+        return [self._to_pil(v) for v in self._resolve_visual_items(visual_input)]
+
+    @staticmethod
+    def _resolve_visual_items(visual_input):
         import numpy as np
         if isinstance(visual_input, list) or (
             hasattr(visual_input, "__iter__")
             and not isinstance(visual_input, (str, np.ndarray, Image.Image, VisualFeedback))
         ):
-            return [self._to_pil(v) for v in visual_input]
-        return [self._to_pil(visual_input)]
+            return list(visual_input)
+        return [visual_input]
 
     @staticmethod
     def _to_pil(obj: Any) -> Image.Image:

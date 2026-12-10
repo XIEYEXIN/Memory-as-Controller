@@ -49,6 +49,15 @@ PLANNING_PROMPT_SECTIONS = {
 def build_planning_system_prompt(config, metadata_obj, num_ref_images: int = 0) -> str:
     """Build a dedicated system prompt for the planning LLM session."""
     from spatial_agent.tools import ToolsModule
+    structured = getattr(config, 'executor_type', 'code') == 'react'
+    vlm_section, coordinate_section = vlm_api_section, coordinate_system_section
+    evidence_section, robust_section = evidence_hierarchy_section, robust_computation_section
+    show_section = show_api_section
+    if structured:
+        from spatial_agent.llm import react_sections
+        vlm_section, coordinate_section = react_sections.vlm_api_section, react_sections.coordinate_system_section
+        evidence_section, robust_section = react_sections.evidence_hierarchy_section, react_sections.robust_computation_section
+        show_section = react_sections.show_api_section
 
     ablations = config.prompt_section_ablations
     all_sections = PLANNING_PROMPT_SECTIONS | ToolsModule.get_all_tool_section_names()
@@ -65,6 +74,8 @@ def build_planning_system_prompt(config, metadata_obj, num_ref_images: int = 0) 
         "```\n"
         "Check whether the mask covers the correct object. "
     )
+    if structured:
+        verify_visual = 'use a single show JSON call to compare the existing mask visualization with the same source frame.'
 
     from spatial_agent.tools.sam3_tool import SAM3_VIDEO_METHODS_PROMPT
 
@@ -77,6 +88,8 @@ def build_planning_system_prompt(config, metadata_obj, num_ref_images: int = 0) 
         ) if is_video else "",
         sam3_max_video_frames=config.sam3_max_video_frames,
     )
+    if structured:
+        tool_docs = react_sections.tool_docs(tool_docs)
 
     has_gpu_tools = any(
         t in config.tools_to_use for t in ["Reconstruct", "SAM3"]
@@ -135,8 +148,8 @@ def build_planning_system_prompt(config, metadata_obj, num_ref_images: int = 0) 
     if has_gpu_tools:
         # Resolve shared sub-sections individually so excluding "evidence_hierarchy"
         # or "robust_computation" also removes them from the planning prompt.
-        _evidence = r("evidence_hierarchy", evidence_hierarchy_section(), ablations)
-        _robust = r("robust_computation", robust_computation_section(), ablations)
+        _evidence = r("evidence_hierarchy", evidence_section(), ablations)
+        _robust = r("robust_computation", robust_section(), ablations)
         _sub_sections = ""
         if _evidence:
             _sub_sections += "\n" + _evidence
@@ -220,6 +233,13 @@ def build_planning_system_prompt(config, metadata_obj, num_ref_images: int = 0) 
         f"{multi_video_note}\n"
         f"{_indexing_note}"
     )
+    if structured:
+        _indexing_note = _indexing_note.replace('`InputImages[len(InputImages)//2]`',
+            'a sampled-list index from the supplied mapping').replace('`InputImages_3[len(InputImages_3)//2]`',
+            'a sampled-list index from the supplied video mapping')
+        _input = _input[:_input.index('**IMPORTANT:**')] + _indexing_note
+        _tool_decision=_tool_decision.replace('— pixel coordinates of an object',
+                                             '— 0-1000 normalized coordinates of an object')
 
     _task = (
         "## Your Task\n\n"
@@ -260,6 +280,12 @@ def build_planning_system_prompt(config, metadata_obj, num_ref_images: int = 0) 
         "- Use pseudocode sketches (e.g., `tools.Reconstruct.Reconstruct(...)`) to describe steps, "
         "but do NOT write full code."
     )
+    if structured:
+        _rules = _rules.replace(
+            '- Use pseudocode sketches (e.g., `tools.Reconstruct.Reconstruct(...)`) to describe steps, but do NOT write full code.',
+            '- Describe each step in plain text with the available tool name, its intended arguments, and the existing result it uses. '
+            'The executing agent makes one JSON tool call per step. Do not plan free-form Python, numpy operations, '
+            'matplotlib commands, print calls, loops, or new helper functions.')
 
     # Checklist section uses plain string to avoid curly-brace conflicts with JSON.
     _checklist = (
@@ -306,9 +332,9 @@ def build_planning_system_prompt(config, metadata_obj, num_ref_images: int = 0) 
     sections = [
         r("planning_header", _header, ablations),
         r("planning_available_tools", _available_tools, ablations),
-        r("planning_show_api", show_api_section(config.max_show_images_per_step, config.max_show_images_per_session, num_videos=_vv_num_videos), ablations),
-        r("planning_vlm_api", vlm_api_section(), ablations),
-        r("planning_coordinate_system", coordinate_system_section(), ablations),
+        r("planning_show_api", show_section(config.max_show_images_per_step, config.max_show_images_per_session, num_videos=_vv_num_videos), ablations),
+        r("planning_vlm_api", vlm_section(), ablations),
+        r("planning_coordinate_system", coordinate_section(), ablations),
         r("planning_tool_decision", _tool_decision, ablations),
         r("planning_input", _input, ablations),
         r("planning_ref_images", _ref_images, ablations),
@@ -342,21 +368,8 @@ def build_planning_user_message(
         kf_indices: List[int],
         kf_list_indices: List[int],
     ) -> str:
-        """Build compact key frame mapping text."""
-        n = len(kf_indices)
-        lines = []
-        if n <= 16:
-            for i, (li, ai) in enumerate(zip(kf_list_indices, kf_indices)):
-                lines.append(f"  #{i+1} → {_kf_var(i)}[{li}] (video frame {ai})")
-        else:
-            for i in range(5):
-                li, ai = kf_list_indices[i], kf_indices[i]
-                lines.append(f"  #{i+1} → {_kf_var(i)}[{li}] (video frame {ai})")
-            lines.append(f"  ... ({n - 10} more) ...")
-            for i in range(n - 5, n):
-                li, ai = kf_list_indices[i], kf_indices[i]
-                lines.append(f"  #{i+1} → {_kf_var(i)}[{li}] (video frame {ai})")
-        return "\n".join(lines)
+        from spatial_agent.llm.frame_mapping import key_frame_labels
+        return '\n'.join(key_frame_labels(kf_indices,kf_list_indices,key_frame_video_idx))
 
     if key_frames:
         from spatial_agent.llm.client import image_to_base64_url
@@ -391,9 +404,9 @@ def build_planning_user_message(
     else:
         text = f"Question: {instruction}"
         if key_frame_indices:
-            text = (
-                f"The input has {len(key_frame_indices)} frames "
-                f"(frame indices: {key_frame_indices}).\n\n"
-                f"Question: {instruction}"
-            )
+            from spatial_agent.llm.frame_mapping import FRAME_INDEX_RULES, key_frame_labels
+            labels=key_frame_labels(key_frame_indices,key_frame_list_indices,key_frame_video_idx)
+            text=(f'The full sampled input has {num_total_images} frames; the executing agent '
+                  f'will see {len(labels)} initial key-frame images. You do not see those images.\n'
+                  +FRAME_INDEX_RULES+'\n'+'\n'.join(labels)+'\n\n'+text)
         return {"role": "user", "content": text}

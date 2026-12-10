@@ -1,10 +1,10 @@
-# 上游 Structured ReAct
+# 修复后的 ReAct
 
 [版本总览](https://github.com/XIEYEXIN/Memory-as-Controller) · [模型配置](protocol/model.json) · [运行配置](protocol/dataset.json)
 
 ## 流程
 
-原版一次文本规划 → 单个结构化动作 → Jupyter 执行与反馈 → 下一轮或提交。
+一次开头规划 → 题目、选项与关键帧 → 单动作 → 内核真实执行反馈 → 下一轮或提交。保留样本的帧与秒映射、错误原因和小型返回值。
 
 初始规划器读题目、选项、工具说明与帧元数据；主 Agent 接收图片。只有选中的动作产生工具观察。工具名、参数、返回值和执行错误进入下一轮。
 
@@ -15,6 +15,8 @@
 ```bash
 python -m spatial_agent.entrypoints.run --dataset protocol/dataset.json --model protocol/model.json --work_dir results/local
 ```
+
+源码取自本机冻结快照 `qwen35-9b-vsi100-react-seed42`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
 
 ## 逐阶段提示词
 
@@ -39,22 +41,10 @@ You are a planning-only assistant. You will be given a spatial reasoning questio
   - Output spatial resolution matches the input frame resolution — no resizing needed when combining with SAM3 masks.
 
 **Reconstruction attributes** (exact access patterns — use absolute frame indices):
-```
-recon.frame_indices          # list[int] — absolute frame indices
-recon.num_frames             # int — number of reconstructed frames
-recon.metric_scale           # float — scale factor (points in meters)
-
-# Access by ABSOLUTE frame index (NOT local array index):
-recon.depth[frame_idx]       # (H, W) float32 — depth at frame
-recon.extrinsics[frame_idx]  # (4, 4) float64 — camera-to-world SE(3)
-recon.intrinsics[frame_idx]  # dict(fx=, fy=, cx=, cy=) — intrinsics at frame
-recon.points[frame_idx]      # (H, W, 3) float32 — XYZ world coords at frame
-
-# Raw batch arrays (use absolute-index API above when possible):
-recon.points.points          # np.ndarray (N, H, W, 3) float32
-recon.points.confidence      # np.ndarray (N, H, W)   float32
-recon.extrinsics.camera_poses  # np.ndarray (N, 4, 4) float64
-```
+Attribute reference (recon means your actual Reconstruction result_N):
+- `recon.frame_indices`, `recon.num_frames`, `recon.metric_scale`.
+- `recon.depth[absolute_frame]`, `recon.extrinsics[absolute_frame]`, `recon.intrinsics[absolute_frame]`, `recon.points[absolute_frame]`.
+- Raw arrays `recon.extrinsics.camera_poses`, `recon.points.points`, `recon.points.confidence` instead use local batch positions.
 
 **BEV rendering** — `recon.render_bev(...)` → `VisualFeedback`
 Use BEV when you need to understand spatial layout, relative positions, or movement patterns of objects from a top-down perspective — e.g., "is the car to the left or right of the person?", "which direction is the dog moving?", or "how far apart are the two buildings?"
@@ -63,7 +53,7 @@ Use BEV when you need to understand spatial layout, relative positions, or movem
 |----------|------|---------|-------------|
 | `masks` | `PerFrameMask` or `(N, N_obj, H, W)` bool | `None` | Pre-computed segmentation masks |
 | `labels` | `list[str]` | `None` | Object labels (required when masks is a raw array) |
-| `ref_frame` | `int` | `0` | Absolute frame index (from `recon.frame_indices`). Default 0 uses the first reconstructed frame. |
+| `ref_frame` | `int` | `0` | Original frame ID from `recon.frame_indices`. Default 0 uses the first frame if ID 0 is absent. Other unavailable IDs raise an error; never pass a local array position. |
 | `ego_trajectory` | `bool` | `True` | Draw camera egomotion path (green→yellow dashed) |
 
 Renders a top-down BEV with object annotations and optional camera egomotion trajectory.
@@ -76,47 +66,28 @@ Objects are annotated with automatic motion detection:
 
 Works with any number of frames (1 or more). With a single frame, all objects get bounding boxes (no trajectory possible).
 
-```python
-# Reconstruct from InputImages (frame indices auto-extracted)
-recon = tools.Reconstruct.Reconstruct(InputImages[:32])
-
-# BEV with object annotations from SAM3 masks
-recon.render_bev(masks=seg)
-recon.render_bev(masks=seg, labels=seg.labels)
-
-# BEV with egomotion trajectory (camera path)
-recon.render_bev(masks=seg, ego_trajectory=True)
-
-# BEV with raw mask array + explicit labels
-recon.render_bev(masks=mask_arr, labels=["car", "person"])
-
-# Re-render with different reference camera (use absolute frame index)
-fi = recon.frame_indices[5]  # get absolute frame index
-recon.render_bev(masks=seg, ref_frame=fi)
+Example only if result_0 is an existing Reconstruction and result_1 is an aligned existing PerFrameMask:
+```json
+{"tool": "show", "args": {"image": "result_0.render_bev(masks=result_1, ref_frame=result_0.frame_indices[0])"}}
 ```
 
 **Camera pose convention** (camera-to-world):
-```
-pose = recon.extrinsics[frame_idx]  # (4, 4) — use absolute frame index
-cam_pos    = pose[:3, 3]   # camera position in world
-cam_right  = pose[:3, 0]   # camera +X axis (right in image) in world
-cam_down   = pose[:3, 1]   # camera +Y axis (down in image) in world — NOT world up!
-cam_fwd    = pose[:3, 2]   # camera +Z axis (forward/into scene) in world
-```
+For the same-frame c2w pose: column 0 is camera right, column 1 down, column 2 forward, column 3 camera position. These are reference conventions, not a Python program to emit.
 ### tools.SAM3 - Segmentation (GPU)
 
 **SAM3 supports text, point, and box prompts.** Text prompts find all matching instances without coordinate extraction. Point/box prompts target specific objects with precise coordinates.
 
 **Workflow A: Text segmentation (simpler, finds all instances)**
-```
-seg = tools.SAM3.segment_image_by_text(image, "car")         # all detected cars
+Example for one step (use your actual existing inputs):
+```json
+{"tool": "tools.SAM3.segment_image_by_text", "args": {"image": "InputImages[0]", "prompt": "car"}}
 ```
 
 **Workflow B: VLM grounding → coordinate-based (targets specific instance)**
 1. Ask the grounding VLM for object location in 0-1000 normalized scale (choose one):
    - **Center point**: `vlm.locate(image, "Give the (x, y) center coordinates in 0-1000 normalized scale for <object>. Reply with ONLY the numbers.")`
    - **Bounding box**: `vlm.locate(image, "Give the bounding box (x1, y1, x2, y2) in 0-1000 normalized scale for <object>. Reply with ONLY the numbers.")`
-2. Read the coordinate numbers from the VLM response and use them in your code.
+2. Read the observed coordinate numbers and use them as JSON argument values.
 3. Convert 0-1000 coords to pixels: `tools.Geometry.normalized_to_pixel((x1, y1, x2, y2), W, H)`
 4. Pass pixel coords to SAM3 point/box methods below.
 
@@ -141,7 +112,7 @@ seg = tools.SAM3.segment_image_by_text(image, "car")         # all detected cars
 
 3. `tools.SAM3.segment_image_by_text(image, prompt, label=None)` → `PerFrameMask` (**FAST**, ~0.5s)
    - Segment ALL instances matching the text description.
-   - Returns multi-object mask: `seg.num_objects` gives count, `fi = seg.frame_indices[0]; seg.get_mask(frame=fi, object=i)` for each.
+   - Returns multi-object mask: `seg.num_objects` gives count, `seg.get_mask(frame=seg.frame_indices[0], object=i)` for each.
    - Best when: finding all instances of an object class, or object is semantically distinct.
 
 **Video methods (track objects across frames):**
@@ -174,62 +145,35 @@ seg = tools.SAM3.segment_image_by_text(image, "car")         # all detected cars
 
 **VLM → pixel conversion** (required for point/box methods only):
 Read the coordinate values from the VLM response, then convert 0-1000 normalized coords to pixels:
-```
-W, H = image.width, image.height
-# Read the coordinate values from the VLM answer, then convert:
-px, py = tools.Geometry.normalized_to_pixel((vlm_x, vlm_y), W, H)                    # center point
-px1, py1, px2, py2 = tools.Geometry.normalized_to_pixel((x1, y1, x2, y2), W, H)      # bounding box
+Illustrative coordinates only; use the actual observed normalized coordinates:
+```json
+{"tool": "tools.Geometry.normalized_to_pixel", "args": {"coords": [500, 500], "width": "InputImages[0].width", "height": "InputImages[0].height"}}
 ```
 
 **PerFrameMask attributes** (exact access patterns — use **ABSOLUTE** frame indices):
-```
-seg.frame_indices   # list[int] — absolute frame indices (e.g. [15] for single image, [0,1,...,31] for video)
-seg.labels          # list[str] — object label per mask channel
-seg.num_frames      # int
-seg.num_objects     # int
-
-# CRITICAL: Use the ABSOLUTE frame index from seg.frame_indices, NOT 0:
-fi = seg.frame_indices[0]                  # get the actual frame index
-seg.get_mask(frame=fi, object=0)           # (H, W) bool — single object mask
-seg.get_mask(frame=fi, object='car')       # same, by label
-seg[fi]                                    # (N_obj, H, W) bool — all objects at frame
-seg.get_centroid_3d(recon, frame=fi, object=0)  # (3,) mean 3D position, or None
-seg.get_masked_points(recon, frame=fi, object=0)  # (K, 3) world points under mask
-seg.visualize(fi)                          # VisualFeedback for visual inspection
-# WRONG: seg.visualize(0) when frame_indices=[15] → KeyError!
+Attribute reference (seg means your actual PerFrameMask result_N): `seg.frame_indices`, `seg.labels`, `seg.num_frames`, `seg.num_objects`. `seg.get_mask(frame=absolute_frame, object=0)` returns a 2D mask; `seg.get_centroid_3d(reconstruction, frame=absolute_frame, object=0)` returns a 3D point or None. Use these as allowed result-method argument expressions. `seg[absolute_frame]` uses original frame IDs; `seg.masks[local_position, object]` uses a local array position.
+Example only if result_1 is your existing PerFrameMask:
+```json
+{"tool": "show", "args": {"image": "result_1.visualize(result_1.frame_indices[0])"}}
 ```
 
 **Verify segmentation (two steps)**:
 1. **Programmatic check FIRST** — check mask area before calling VLM. An empty mask is an obvious failure:
+For an existing PerFrameMask result_1, check one selected object/frame per call; zero area means empty:
+```json
+{"tool": "tools.Mask.area", "args": {"mask": "result_1.get_mask(frame=result_1.frame_indices[0], object=0)"}}
 ```
-for fi in seg.frame_indices:
-    for i, label in enumerate(seg.labels):
-        area = seg.get_mask(frame=fi, object=i).sum()
-        print(f"  frame {fi}, {label}: {area} pixels")
-        if area == 0:
-            print(f"  WARNING: {label} mask is EMPTY — segmentation failed, retry with different prompt")
-```
-2. **Visual verification on non-empty masks** — use `show()` to visually inspect the mask overlay yourself:
-```
-vis = seg.visualize(frame_idx)
-show([InputImages[img_idx], vis])  # compare original vs mask
-```
-Check whether the mask covers the correct object. 
+2. **Visual verification on non-empty masks** — use a single show JSON call to compare the existing mask visualization with the same source frame.
 If the mask is wrong, retry with a different prompt before proceeding.
 
 **Tip**: Keep a reference to the original image so you can compare:
-```
-img = InputImages[5]  # keep a reference
-seg = tools.SAM3.segment_image_by_text(img, "car")
-fi = seg.frame_indices[0]
-show([img, seg.visualize(fi)])  # compare side by side
+Only if result_1 was obtained from InputImages[5], compare that same source image with its mask:
+```json
+{"tool": "show", "args": {"images": ["InputImages[5]", "result_1.visualize(result_1.frame_indices[0])"]}}
 ```
 
 **Resolution**: SAM3 masks and Reconstruct point maps are both at **input image resolution** — no resizing needed:
-```
-fi = seg.frame_indices[0]
-centroid_3d = seg.get_centroid_3d(recon, frame=fi, object=0)
-```
+For 3D measurements, pass the existing mask result method get_centroid_3d(...) as an argument to an appropriate documented Geometry call; its reconstruction must contain the same original frame.
 
 **Note**: `PerFrameMask` is returned by SAM3 methods — do NOT import it. Just use the returned object directly.
 ### tools.Graph — Time-Series Plotting (CPU)
@@ -248,11 +192,9 @@ Plots a **1D numpy array** as a line chart. Returns a `VisualFeedback` (use `sho
 
 The returned `VisualFeedback.description` includes min/max/mean/trend summary as text.
 
-```python
-distances = np.array([1.2, 1.5, 1.8, 2.1])
-chart = tools.Graph.plot(distances, x_label="Frame", y_label="Distance (m)")
-show(chart)  # inspect the plot yourself
-print(chart.description)  # read the text summary
+Illustrative values only; use your observed sequence. In a later step, show the returned result_N:
+```json
+{"tool": "tools.Graph.plot", "args": {"values": [1.2, 1.5, 1.8, 2.1], "x_label": "Frame", "y_label": "Distance (m)"}}
 ```
 ### tools.Time — Frame/Time Conversion (CPU)
 
@@ -281,16 +223,9 @@ All methods are **static** — call directly on `tools.Mask`.
 **Input**: All `mask` args must be **2D numpy arrays** `(H, W)`.
 Use `seg.get_mask(frame, object)` to get a 2D mask from a `PerFrameMask`.
 
-```python
-# Correct usage (absolute frame index):
-fi = seg.frame_indices[0]                        # absolute frame index
-mask = seg.get_mask(frame=fi, object=0)          # (H, W) bool
-c = tools.Mask.centroid(mask)                    # (cx, cy) tuple — (nan, nan) if empty
-a = tools.Mask.area(mask)                        # int
-bb = tools.Mask.bounding_box(mask)               # (x1, y1, x2, y2) tuple
-
-# WRONG — seg.masks is 4D, not 2D:
-# c = tools.Mask.centroid(seg.masks)  # ERROR!
+For an existing PerFrameMask result_1, pass a 2D mask, not the full 4D masks batch:
+```json
+{"tool": "tools.Mask.centroid", "args": {"mask": "result_1.get_mask(frame=result_1.frame_indices[0], object=0)"}}
 ```
 ### tools.Geometry — Geometric Computation (CPU)
 
@@ -300,7 +235,7 @@ All methods are **static** — call directly on `tools.Geometry`.
 |--------|-----------|---------|-------------|
 | `euclidean_distance` | `(p1, p2)` | `float` | 3D Euclidean distance between two points |
 | `angle_between_vectors` | `(v1, v2)` | `float` (degrees) | Angle between two 3D vectors |
-| `project_point_to_camera` | `(point_3d, c2w, fx, fy, cx, cy)` | `(u, v)` or `None` | Project world point to pixel; `None` if behind camera |
+| `project_point_to_camera` | `(point_3d, extrinsic_c2w, fx, fy, cx, cy)` | `(u, v)` or `None` | Project world point to pixel; `None` if behind camera |
 | `rotation_matrix_from_vectors` | `(v_from, v_to)` | `(3, 3)` array | Rotation aligning v_from to v_to |
 | `transform_points` | `(points, matrix)` | same shape | Apply (4, 4) SE(3) to (..., 3) points |
 | `fit_ground_plane_ransac` | `(points, confidence)` | `(normal, mask)` or `(None, None)` | RANSAC ground plane |
@@ -309,15 +244,9 @@ All methods are **static** — call directly on `tools.Geometry`.
 **Input**: `p1`, `p2`, `v1`, `v2`, `point_3d` must be **1D arrays of length 3**.
 If you have per-pixel data `(H, W, 3)`, index the pixel first: `points[y, x]`.
 
-```python
-# 3D distance between two object centroids (using absolute frame index):
-fi = seg.frame_indices[0]
-c1 = seg.get_centroid_3d(recon, frame=fi, object=0)  # (3,)
-c2 = seg.get_centroid_3d(recon, frame=fi, object=1)  # (3,)
-dist = tools.Geometry.euclidean_distance(c1, c2)
-
-# Convert 0-1000 normalized coords to pixels:
-px, py = tools.Geometry.normalized_to_pixel((vlm_x, vlm_y), W, H)
+Illustrative coordinates only; use the actual observed normalized coordinates:
+```json
+{"tool": "tools.Geometry.normalized_to_pixel", "args": {"coords": [500, 500], "width": "InputImages[0].width", "height": "InputImages[0].height"}}
 ```
 ### tools.Draw — Image Drawing Utilities (CPU)
 
@@ -334,16 +263,9 @@ All methods accept a **numpy array (H, W, 3)** or **PIL Image** and return a **P
 **Colors**: RGB tuple `(255, 0, 0)` or any matplotlib/CSS4 color name string (e.g. `"red"`, `"dodgerblue"`, `"salmon"`, `"darkgreen"`).
 **Single or batch**: Each method accepts a single primitive or a list of them.
 
-```python
-# Single bbox
-annotated = tools.Draw.draw_bbox(InputImages[0], (x1, y1, x2, y2), colors="red")
-
-# Multiple bboxes with per-element colors
-annotated = tools.Draw.draw_bbox(InputImages[0], [(10,10,100,100), (200,50,400,300)], colors=["red", "green"])
-
-# Points and lines (chain PIL Images)
-annotated = tools.Draw.draw_point(annotated, [(50,50), (300,175)], colors="blue")
-annotated = tools.Draw.draw_line(annotated, (0, 0, 100, 100), colors="yellow")
+Illustrative pixel box only; use observed coordinates. Show the returned result_N in a later step:
+```json
+{"tool": "tools.Draw.draw_bbox", "args": {"image": "InputImages[0]", "bboxes": [[10, 20, 100, 120]], "colors": "red"}}
 ```
 
 ## Visual Inspection — `show()` (PRIMARY)
@@ -355,25 +277,25 @@ annotated = tools.Draw.draw_line(annotated, (0, 0, 100, 100), colors="yellow")
 | `visual_input` | image, list of images, or `VisualFeedback` | What to display |
 
 `show()` is your **primary way to see visual content**. Use it liberally:
-- **Visual grounding**: `show(InputImages[idx])` to see annotated frames and identify objects yourself.
-- **Intermediate results**: `show(recon.render_bev(masks=seg))` to inspect BEV, segmentation overlays, depth maps.
-- **Matplotlib plots**: `plt.show()` is **auto-captured** — any figure is rendered and shown inline.
+- **Visual grounding**: `{"tool": "show", "args": {"image": "InputImages[0]"}}` to see annotated frames and identify objects yourself.
+- **Intermediate results**: `{"tool": "show", "args": {"image": "result_0.render_bev(masks=result_1)"}}` (only when result_0 is an existing Reconstruction and result_1 is its aligned mask result) to inspect BEV, segmentation overlays, depth maps.
+- **Plots**: obtain a chart with `tools.Graph.plot`, then use a `show` JSON call on its existing result_<step>.
 - **show() budget: 250 total images** across the entire session. Remaining budget is reported as `[show() budget]` in feedback after each step that uses show().
-- **NEVER pass large lists** like `show(InputImages[:30])`. Select only the most informative frames: `show(InputImages[0], InputImages[15], InputImages[31])`.
+- **NEVER pass large lists** like `show(InputImages[:30])`. Select only the most informative frames: `{"tool": "show", "args": {"images": ["InputImages[0]", "InputImages[15]", "InputImages[31]"]}}`.
 
 ## Visual Access — `show`, `vlm.locate`, `vlm.ask_with_thinking`
 
 You have three ways to obtain visual information:
 
 - `show(visual_input)` — display image(s) inline in the next feedback so you can see them yourself.
-- `vlm.locate(visual_input, question)` → `str` — ask a grounding VLM for pixel coordinates of an object you describe. Up to 8 images per call.
+- `vlm.locate(visual_input, question)` → `str` — ask a grounding VLM for normalized coordinates of an object you describe. Up to 8 images per call.
 - `vlm.ask_with_thinking(visual_input, question)` → `str` — ask a separate visual reasoner that deliberates over the provided frames and returns a text answer. Up to 64 images per call.
 
 ### Choosing a tool
 
 Each tool produces a particular shape of evidence:
 
-- `vlm.locate`             — pixel coordinates of an object you can describe in words.
+- `vlm.locate`             — 0-1000 normalized coordinates of an object you can describe in words.
 - `tools.SAM3`             — per-frame masks given a point/box or text prompt.
 - `tools.Reconstruct`      — 3D geometry, depth, camera pose for a frame range.
 - `tools.Geometry`         — numeric ops on coordinates and arrays.
@@ -394,9 +316,9 @@ Use a tool when its evidence shape matches what the question needs AND you expec
 Ask for coordinates in 0-1000 normalized scale.
 - Center point: `vlm.locate(image, "Give the (x, y) center coordinates in 0-1000 normalized scale for <object>. Reply with ONLY the numbers.")` → use with `tools.SAM3.segment_image_by_points()`.
 - Bounding box: `vlm.locate(image, "Give the bounding box (x1, y1, x2, y2) in 0-1000 normalized scale for <object>. Reply with ONLY the numbers.")` → use with `tools.SAM3.segment_image_by_box()`.
-Convert to pixels:
-```
-px, py = tools.Geometry.normalized_to_pixel((vlm_x, vlm_y), W, H)
+Convert the observed numbers to pixels with the existing Geometry tool. Illustrative numbers only; use coordinates actually returned for the target image:
+```json
+{"tool": "tools.Geometry.normalized_to_pixel", "args": {"coords": [500, 500], "width": "InputImages[0].width", "height": "InputImages[0].height"}}
 ```
 Estimating coordinates yourself by eye is unreliable — call `vlm.locate` for grounding.
 
@@ -414,9 +336,7 @@ You can re-call the tool freely:
 
 Multiple consistent answers across calls are stronger evidence than a single call. Inconsistent answers across calls mean the question is under-constrained — refine the framing or pick more informative frames.
 
-### Pitfalls
-
-- **NEVER** overwrite the `vlm` or `feedback` variables: `vlm = vlm.locate(...)` or `feedback = feedback.show(...)` destroys the module. Always assign to a different name: `coords = vlm.locate(...)`, `answer = vlm.ask_with_thinking(...)`.
+Use the original JSON tool-call format; the system binds the result to result_<step>.
 
 ## Coordinate Systems — Resolving the Implicit Frame of Reference
 
@@ -445,29 +365,14 @@ There are four coordinate spaces, and they can disagree:
 
 ### Relative Direction Computation (LEFT/RIGHT/FRONT/BEHIND)
 
-**ALWAYS use this quantitative method for direction questions. NEVER guess direction from 2D image appearance.**
+For 3D direction questions, use the reference camera/object frame and check quantitative evidence. Do not equate image motion with world motion.
 
-Given a target object's 3D position and the camera pose at the reference time:
-```python
-# Get 3D position using absolute frame index
-fi = seg.frame_indices[0]                         # use absolute frame index
-target_3d = seg.get_centroid_3d(recon, frame=fi, object=0)  # (3,) or None
-
-# Get camera pose at the SAME frame
-pose = recon.extrinsics[fi]   # (4, 4) c2w at reference time
-cam_pos = pose[:3, 3]         # camera position in world
-cam_fwd = pose[:3, 2]         # camera forward (into scene) in world
-cam_right = pose[:3, 0]       # camera right in world
-
-vec_to_target = target_3d - cam_pos              # world-frame vector to target
-dot_fwd   = np.dot(vec_to_target, cam_fwd)       # positive = FRONT, negative = BEHIND
-dot_right = np.dot(vec_to_target, cam_right)     # positive = RIGHT, negative = LEFT
-```
+Use the documented Geometry methods and same-frame result attributes through JSON arguments. Camera-axis signs and the question's reference frame determine the interpretation. Do not emit numpy operations, matrix assignments, or invent an unlisted computation tool. If the exposed interface cannot perform a desired calculation, do not claim it was computed.
 
 ## Planning Strategy — Tool Selection
 
 For each step, choose the tool whose evidence shape matches what the question needs AND that is expected to produce a reliable result on this input:
-- `vlm.locate`             — pixel coordinates of an object describable in words.
+- `vlm.locate`             — 0-1000 normalized coordinates of an object describable in words.
 - `tools.SAM3`             — per-frame masks given a point/box or text prompt.
 - `tools.Reconstruct`      — 3D geometry, depth, camera pose for a frame range.
 - `tools.Geometry`/`Mask`  — numeric ops on coordinates / mask statistics.
@@ -504,14 +409,14 @@ by at least two independent lines of evidence before you answer.
 - **Visual perception** (`show()`): Good at object identity, appearance, scene semantics,
   qualitative layout. Unreliable for metric quantities, precise spatial relationships, and
   distinguishing real motion from apparent motion.
-- **Geometric computation** (Reconstruct, SAM3, code): Good at metric distances, angles, 3D
+- **Geometric computation** (Reconstruct, SAM3, Geometry/Mask tools): Good at metric distances, angles, 3D
   positions, quantitative comparisons. Only as reliable as its inputs — wrong segmentation or
   noisy reconstruction propagates to wrong answers.
 - **Visualizations** (BEV, depth maps, plots): Good for sanity-checking and debugging.
   But visualizations are lossy representations — a BEV is a 2D projection of 3D data,
   and its appearance depends on reference frame, scale, and rendering choices. A visualization
   that "looks wrong" is not proof that the underlying data is wrong.
-- **Logical reasoning** (code, math): Good at combining evidence and checking consistency.
+- **Logical reasoning** (observed values and their mathematical relationships): Good at combining evidence and checking consistency.
   Only as reliable as its premises.
 
 ### When Sources Disagree — Diagnostic Protocol
@@ -520,9 +425,9 @@ is to find it by tracing each evidence chain back to its inputs:
 
 1. **Identify the specific claim in conflict.** e.g., "Dot product says RIGHT, but BEV plot
    shows the object on the left side."
-2. **Audit the computation chain.** For each step, print and verify:
+2. **Audit the computation chain.** For each step, inspect the returned values and verify:
    - Are the segmentation masks non-empty and on the correct objects? (`show()` the overlay)
-   - Are 3D coordinates non-NaN and physically plausible? (`print()` the values)
+   - Are 3D coordinates non-NaN and physically plausible? (read actual values in tool feedback)
    - Is the correct frame index used? (camera pose at frame X, centroid from frame X)
    - Is the coordinate system correct? (camera-relative vs world-relative)
 3. **Audit the visual evidence.** For each visual observation, ask:
@@ -535,20 +440,18 @@ is to find it by tracing each evidence chain back to its inputs:
    to override either conclusion. Gather more evidence instead.
 5. **Never override evidence with intuition.** "It looks wrong" is not a diagnosis.
    You must point to the specific broken step before changing your answer.
-## Robust Computation Principles
-
-- **Use `np.median()` over `np.mean()`** for all aggregations. Filter point clouds by `recon.confidence > threshold` before computing centroids.
-- **Never trust a single frame.** Compare across multiple frames — consistent values are reliable, one-off values are noise.
-- **Reason in metric units, not pixels.** Always convert to meters/degrees/m·s⁻¹ before judging significance (e.g., a 2px shift is meaningless without depth context).
-- **Sanity-check magnitudes** (e.g., pedestrian ~1-2 m/s, car ~10-30 m/s, angular noise < 2°, real rotation > 5°). If results violate common sense, suspect bad inputs.
-- **Print values before concluding.** When margins are small relative to measurement noise, acknowledge low confidence.
+## Robust Computation
+- Check empty masks, missing values, non-finite coordinates and reconstruction quality before using a result.
+- Compare relevant frames and check whether differences come from object motion, camera motion or noisy inputs.
+- Use the documented Mask/Geometry methods. Small returned values are included in system feedback.
+- Do not write numpy calls, print(), loops or del statements. No general Python execution tool is available in this interface.
 
 ## This Session's Input
 
 VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
 You will be told the frame count and frame indices, but you cannot see the actual images. Do NOT guess or infer answers from the question text — plan an investigation using tools.
 
-**IMPORTANT:** `InputImages` is a list indexed 0 to N-1 (NOT by video frame numbers). The absolute video frame indices are in `InputImages.frame_indices`. In your plan, use list indices like `InputImages[0]`, `InputImages[-1]`, `InputImages[len(InputImages)//2]` — NOT absolute frame numbers.
+**IMPORTANT:** `InputImages` is a list indexed 0 to N-1 (NOT by video frame numbers). The absolute video frame indices are in `InputImages.frame_indices`. In your plan, use list indices like `InputImages[0]`, `InputImages[-1]`, a sampled-list index from the supplied mapping — NOT absolute frame numbers.
 
 ## Your Task
 
@@ -578,7 +481,7 @@ Create a plan that covers:
 - Do NOT produce an answer or pre-conclude what the answer might be.
 - Do NOT write phrases like "the answer is likely X", "therefore the answer is", "I expect the answer is". You are BLIND — you cannot answer the question.
 - Your ONLY job is to PLAN. A separate agent will execute the plan later.
-- Use pseudocode sketches (e.g., `tools.Reconstruct.Reconstruct(...)`) to describe steps, but do NOT write full code.
+- Describe each step in plain text with the available tool name, its intended arguments, and the existing result it uses. The executing agent makes one JSON tool call per step. Do not plan free-form Python, numpy operations, matplotlib commands, print calls, loops, or new helper functions.
 
 ## Verification Checklist
 
@@ -611,7 +514,7 @@ HIGH-priority items MUST be verified before submitting the final answer.
 ````text
 {
   "role": "user",
-  "content": "The input has 32 frames (frame indices: [0, 30, 60, 90, 120, 150, 180, 210, 250, 280, 310, 340, 370, 400, 430, 460, 490, 520, 550, 580, 610, 640, 670, 700, 740, 770, 800, 830, 860, 890, 920, 950]).\n\nQuestion: DOCUMENTATION EXAMPLE ONLY: inspect the relevant video event."
+  "content": "The full sampled input has 96 frames; the executing agent will see 32 initial key-frame images. You do not see those images.\nKey-frame numbers (#1, #2, ...) are display positions, starting at 1.\nInputImages[i] (or InputImages_N[i]) uses a zero-based position in the sampled input list.\nThe original video frame number is InputImages[i].frame_index; it may differ from i.\nUse the mapping beside each image. Do not use a key-frame number as a list index.\nPerFrameMask/Depth/Extrinsics objects use ORIGINAL frame numbers in obj[frame] and frame=.\nTheir raw batch arrays (e.g. camera_poses, masks) use LOCAL positions in the returned batch.\nTime.frame_to_seconds/seconds_to_frame converts ORIGINAL video frame numbers, not sampled-list positions.\nKey frame #1: InputImages[0]; original video frame 0\nKey frame #2: InputImages[3]; original video frame 30\nKey frame #3: InputImages[6]; original video frame 60\nKey frame #4: InputImages[9]; original video frame 90\nKey frame #5: InputImages[12]; original video frame 120\nKey frame #6: InputImages[15]; original video frame 150\nKey frame #7: InputImages[18]; original video frame 180\nKey frame #8: InputImages[21]; original video frame 210\nKey frame #9: InputImages[25]; original video frame 250\nKey frame #10: InputImages[28]; original video frame 280\nKey frame #11: InputImages[31]; original video frame 310\nKey frame #12: InputImages[34]; original video frame 340\nKey frame #13: InputImages[37]; original video frame 370\nKey frame #14: InputImages[40]; original video frame 400\nKey frame #15: InputImages[43]; original video frame 430\nKey frame #16: InputImages[46]; original video frame 460\nKey frame #17: InputImages[49]; original video frame 490\nKey frame #18: InputImages[52]; original video frame 520\nKey frame #19: InputImages[55]; original video frame 550\nKey frame #20: InputImages[58]; original video frame 580\nKey frame #21: InputImages[61]; original video frame 610\nKey frame #22: InputImages[64]; original video frame 640\nKey frame #23: InputImages[67]; original video frame 670\nKey frame #24: InputImages[70]; original video frame 700\nKey frame #25: InputImages[74]; original video frame 740\nKey frame #26: InputImages[77]; original video frame 770\nKey frame #27: InputImages[80]; original video frame 800\nKey frame #28: InputImages[83]; original video frame 830\nKey frame #29: InputImages[86]; original video frame 860\nKey frame #30: InputImages[89]; original video frame 890\nKey frame #31: InputImages[92]; original video frame 920\nKey frame #32: InputImages[95]; original video frame 950\n\nQuestion: DOCUMENTATION EXAMPLE ONLY: inspect the relevant video event."
 }
 ````
 
@@ -623,7 +526,7 @@ HIGH-priority items MUST be verified before submitting the final answer.
 ````text
 # Spatial Reasoning Agent — ReAct Tool-Call Mode
 
-You solve visual-spatial questions by invoking pre-defined tools **one at a time**. You do NOT write free-form Python code — every step is a single structured tool call whose result is captured in a persistent Jupyter kernel and named `result_<step>` for later use.
+You solve visual-spatial questions by invoking pre-defined tools **one at a time**. You do NOT write free-form Python code — every step is a single structured tool call whose result is captured in a persistent Jupyter kernel and named `result_<step>` for later use. Small returned values appear in execution feedback; ReturnAnswer submits and ends the session.
 
 ## Response Format (MANDATORY)
 
@@ -657,14 +560,14 @@ Rules:
 You have three ways to obtain visual information:
 
 - `show(visual_input)` — display image(s) inline in the next feedback so you can see them yourself.
-- `vlm.locate(visual_input, question)` → `str` — ask a grounding VLM for pixel coordinates of an object you describe. Up to 8 images per call.
+- `vlm.locate(visual_input, question)` → `str` — ask a grounding VLM for normalized coordinates of an object you describe. Up to 8 images per call.
 - `vlm.ask_with_thinking(visual_input, question)` → `str` — ask a separate visual reasoner that deliberates over the provided frames and returns a text answer. Up to 64 images per call.
 
 ### Choosing a tool
 
 Each tool produces a particular shape of evidence:
 
-- `vlm.locate`             — pixel coordinates of an object you can describe in words.
+- `vlm.locate`             — 0-1000 normalized coordinates of an object you can describe in words.
 - `tools.SAM3`             — per-frame masks given a point/box or text prompt.
 - `tools.Reconstruct`      — 3D geometry, depth, camera pose for a frame range.
 - `tools.Geometry`         — numeric ops on coordinates and arrays.
@@ -685,9 +588,9 @@ Use a tool when its evidence shape matches what the question needs AND you expec
 Ask for coordinates in 0-1000 normalized scale.
 - Center point: `vlm.locate(image, "Give the (x, y) center coordinates in 0-1000 normalized scale for <object>. Reply with ONLY the numbers.")` → use with `tools.SAM3.segment_image_by_points()`.
 - Bounding box: `vlm.locate(image, "Give the bounding box (x1, y1, x2, y2) in 0-1000 normalized scale for <object>. Reply with ONLY the numbers.")` → use with `tools.SAM3.segment_image_by_box()`.
-Convert to pixels:
-```
-px, py = tools.Geometry.normalized_to_pixel((vlm_x, vlm_y), W, H)
+Convert the observed numbers to pixels with the existing Geometry tool. Illustrative numbers only; use coordinates actually returned for the target image:
+```json
+{"tool": "tools.Geometry.normalized_to_pixel", "args": {"coords": [500, 500], "width": "InputImages[0].width", "height": "InputImages[0].height"}}
 ```
 Estimating coordinates yourself by eye is unreliable — call `vlm.locate` for grounding.
 
@@ -705,9 +608,7 @@ You can re-call the tool freely:
 
 Multiple consistent answers across calls are stronger evidence than a single call. Inconsistent answers across calls mean the question is under-constrained — refine the framing or pick more informative frames.
 
-### Pitfalls
-
-- **NEVER** overwrite the `vlm` or `feedback` variables: `vlm = vlm.locate(...)` or `feedback = feedback.show(...)` destroys the module. Always assign to a different name: `coords = vlm.locate(...)`, `answer = vlm.ask_with_thinking(...)`.
+Use the original JSON tool-call format; the system binds the result to result_<step>.
 
 ## Available Tools
 
@@ -722,22 +623,10 @@ Each tool is invoked as `{"tool": "<name>", "args": {...}}`. The result of each 
   - Output spatial resolution matches the input frame resolution — no resizing needed when combining with SAM3 masks.
 
 **Reconstruction attributes** (exact access patterns — use absolute frame indices):
-```
-recon.frame_indices          # list[int] — absolute frame indices
-recon.num_frames             # int — number of reconstructed frames
-recon.metric_scale           # float — scale factor (points in meters)
-
-# Access by ABSOLUTE frame index (NOT local array index):
-recon.depth[frame_idx]       # (H, W) float32 — depth at frame
-recon.extrinsics[frame_idx]  # (4, 4) float64 — camera-to-world SE(3)
-recon.intrinsics[frame_idx]  # dict(fx=, fy=, cx=, cy=) — intrinsics at frame
-recon.points[frame_idx]      # (H, W, 3) float32 — XYZ world coords at frame
-
-# Raw batch arrays (use absolute-index API above when possible):
-recon.points.points          # np.ndarray (N, H, W, 3) float32
-recon.points.confidence      # np.ndarray (N, H, W)   float32
-recon.extrinsics.camera_poses  # np.ndarray (N, 4, 4) float64
-```
+Attribute reference (recon means your actual Reconstruction result_N):
+- `recon.frame_indices`, `recon.num_frames`, `recon.metric_scale`.
+- `recon.depth[absolute_frame]`, `recon.extrinsics[absolute_frame]`, `recon.intrinsics[absolute_frame]`, `recon.points[absolute_frame]`.
+- Raw arrays `recon.extrinsics.camera_poses`, `recon.points.points`, `recon.points.confidence` instead use local batch positions.
 
 **BEV rendering** — `recon.render_bev(...)` → `VisualFeedback`
 Use BEV when you need to understand spatial layout, relative positions, or movement patterns of objects from a top-down perspective — e.g., "is the car to the left or right of the person?", "which direction is the dog moving?", or "how far apart are the two buildings?"
@@ -746,7 +635,7 @@ Use BEV when you need to understand spatial layout, relative positions, or movem
 |----------|------|---------|-------------|
 | `masks` | `PerFrameMask` or `(N, N_obj, H, W)` bool | `None` | Pre-computed segmentation masks |
 | `labels` | `list[str]` | `None` | Object labels (required when masks is a raw array) |
-| `ref_frame` | `int` | `0` | Absolute frame index (from `recon.frame_indices`). Default 0 uses the first reconstructed frame. |
+| `ref_frame` | `int` | `0` | Original frame ID from `recon.frame_indices`. Default 0 uses the first frame if ID 0 is absent. Other unavailable IDs raise an error; never pass a local array position. |
 | `ego_trajectory` | `bool` | `True` | Draw camera egomotion path (green→yellow dashed) |
 
 Renders a top-down BEV with object annotations and optional camera egomotion trajectory.
@@ -759,47 +648,28 @@ Objects are annotated with automatic motion detection:
 
 Works with any number of frames (1 or more). With a single frame, all objects get bounding boxes (no trajectory possible).
 
-```python
-# Reconstruct from InputImages (frame indices auto-extracted)
-recon = tools.Reconstruct.Reconstruct(InputImages[:32])
-
-# BEV with object annotations from SAM3 masks
-recon.render_bev(masks=seg)
-recon.render_bev(masks=seg, labels=seg.labels)
-
-# BEV with egomotion trajectory (camera path)
-recon.render_bev(masks=seg, ego_trajectory=True)
-
-# BEV with raw mask array + explicit labels
-recon.render_bev(masks=mask_arr, labels=["car", "person"])
-
-# Re-render with different reference camera (use absolute frame index)
-fi = recon.frame_indices[5]  # get absolute frame index
-recon.render_bev(masks=seg, ref_frame=fi)
+Example only if result_0 is an existing Reconstruction and result_1 is an aligned existing PerFrameMask:
+```json
+{"tool": "show", "args": {"image": "result_0.render_bev(masks=result_1, ref_frame=result_0.frame_indices[0])"}}
 ```
 
 **Camera pose convention** (camera-to-world):
-```
-pose = recon.extrinsics[frame_idx]  # (4, 4) — use absolute frame index
-cam_pos    = pose[:3, 3]   # camera position in world
-cam_right  = pose[:3, 0]   # camera +X axis (right in image) in world
-cam_down   = pose[:3, 1]   # camera +Y axis (down in image) in world — NOT world up!
-cam_fwd    = pose[:3, 2]   # camera +Z axis (forward/into scene) in world
-```
+For the same-frame c2w pose: column 0 is camera right, column 1 down, column 2 forward, column 3 camera position. These are reference conventions, not a Python program to emit.
 ### tools.SAM3 - Segmentation (GPU)
 
 **SAM3 supports text, point, and box prompts.** Text prompts find all matching instances without coordinate extraction. Point/box prompts target specific objects with precise coordinates.
 
 **Workflow A: Text segmentation (simpler, finds all instances)**
-```
-seg = tools.SAM3.segment_image_by_text(image, "car")         # all detected cars
+Example for one step (use your actual existing inputs):
+```json
+{"tool": "tools.SAM3.segment_image_by_text", "args": {"image": "InputImages[0]", "prompt": "car"}}
 ```
 
 **Workflow B: VLM grounding → coordinate-based (targets specific instance)**
 1. Ask the grounding VLM for object location in 0-1000 normalized scale (choose one):
    - **Center point**: `vlm.locate(image, "Give the (x, y) center coordinates in 0-1000 normalized scale for <object>. Reply with ONLY the numbers.")`
    - **Bounding box**: `vlm.locate(image, "Give the bounding box (x1, y1, x2, y2) in 0-1000 normalized scale for <object>. Reply with ONLY the numbers.")`
-2. Read the coordinate numbers from the VLM response and use them in your code.
+2. Read the observed coordinate numbers and use them as JSON argument values.
 3. Convert 0-1000 coords to pixels: `tools.Geometry.normalized_to_pixel((x1, y1, x2, y2), W, H)`
 4. Pass pixel coords to SAM3 point/box methods below.
 
@@ -824,7 +694,7 @@ seg = tools.SAM3.segment_image_by_text(image, "car")         # all detected cars
 
 3. `tools.SAM3.segment_image_by_text(image, prompt, label=None)` → `PerFrameMask` (**FAST**, ~0.5s)
    - Segment ALL instances matching the text description.
-   - Returns multi-object mask: `seg.num_objects` gives count, `fi = seg.frame_indices[0]; seg.get_mask(frame=fi, object=i)` for each.
+   - Returns multi-object mask: `seg.num_objects` gives count, `seg.get_mask(frame=seg.frame_indices[0], object=i)` for each.
    - Best when: finding all instances of an object class, or object is semantically distinct.
 
 **Video methods (track objects across frames):**
@@ -857,57 +727,35 @@ seg = tools.SAM3.segment_image_by_text(image, "car")         # all detected cars
 
 **VLM → pixel conversion** (required for point/box methods only):
 Read the coordinate values from the VLM response, then convert 0-1000 normalized coords to pixels:
-```
-W, H = image.width, image.height
-# Read the coordinate values from the VLM answer, then convert:
-px, py = tools.Geometry.normalized_to_pixel((vlm_x, vlm_y), W, H)                    # center point
-px1, py1, px2, py2 = tools.Geometry.normalized_to_pixel((x1, y1, x2, y2), W, H)      # bounding box
+Illustrative coordinates only; use the actual observed normalized coordinates:
+```json
+{"tool": "tools.Geometry.normalized_to_pixel", "args": {"coords": [500, 500], "width": "InputImages[0].width", "height": "InputImages[0].height"}}
 ```
 
 **PerFrameMask attributes** (exact access patterns — use **ABSOLUTE** frame indices):
-```
-seg.frame_indices   # list[int] — absolute frame indices (e.g. [15] for single image, [0,1,...,31] for video)
-seg.labels          # list[str] — object label per mask channel
-seg.num_frames      # int
-seg.num_objects     # int
-
-# CRITICAL: Use the ABSOLUTE frame index from seg.frame_indices, NOT 0:
-fi = seg.frame_indices[0]                  # get the actual frame index
-seg.get_mask(frame=fi, object=0)           # (H, W) bool — single object mask
-seg.get_mask(frame=fi, object='car')       # same, by label
-seg[fi]                                    # (N_obj, H, W) bool — all objects at frame
-seg.get_centroid_3d(recon, frame=fi, object=0)  # (3,) mean 3D position, or None
-seg.get_masked_points(recon, frame=fi, object=0)  # (K, 3) world points under mask
-seg.visualize(fi)                          # VisualFeedback for visual inspection
-# WRONG: seg.visualize(0) when frame_indices=[15] → KeyError!
+Attribute reference (seg means your actual PerFrameMask result_N): `seg.frame_indices`, `seg.labels`, `seg.num_frames`, `seg.num_objects`. `seg.get_mask(frame=absolute_frame, object=0)` returns a 2D mask; `seg.get_centroid_3d(reconstruction, frame=absolute_frame, object=0)` returns a 3D point or None. Use these as allowed result-method argument expressions. `seg[absolute_frame]` uses original frame IDs; `seg.masks[local_position, object]` uses a local array position.
+Example only if result_1 is your existing PerFrameMask:
+```json
+{"tool": "show", "args": {"image": "result_1.visualize(result_1.frame_indices[0])"}}
 ```
 
 **Verify segmentation (two steps)**:
 1. **Programmatic check FIRST** — check mask area before calling VLM. An empty mask is an obvious failure:
+For an existing PerFrameMask result_1, check one selected object/frame per call; zero area means empty:
+```json
+{"tool": "tools.Mask.area", "args": {"mask": "result_1.get_mask(frame=result_1.frame_indices[0], object=0)"}}
 ```
-for fi in seg.frame_indices:
-    for i, label in enumerate(seg.labels):
-        area = seg.get_mask(frame=fi, object=i).sum()
-        print(f"  frame {fi}, {label}: {area} pixels")
-        if area == 0:
-            print(f"  WARNING: {label} mask is EMPTY — segmentation failed, retry with different prompt")
-```
-2. **Visual verification on non-empty masks** — 
+2. **Visual verification on non-empty masks** — show a mask overlay against its source image.
 If the mask is wrong, retry with a different prompt before proceeding.
 
 **Tip**: Keep a reference to the original image so you can compare:
-```
-img = InputImages[5]  # keep a reference
-seg = tools.SAM3.segment_image_by_text(img, "car")
-fi = seg.frame_indices[0]
-show([img, seg.visualize(fi)])  # compare side by side
+Only if result_1 was obtained from InputImages[5], compare that same source image with its mask:
+```json
+{"tool": "show", "args": {"images": ["InputImages[5]", "result_1.visualize(result_1.frame_indices[0])"]}}
 ```
 
 **Resolution**: SAM3 masks and Reconstruct point maps are both at **input image resolution** — no resizing needed:
-```
-fi = seg.frame_indices[0]
-centroid_3d = seg.get_centroid_3d(recon, frame=fi, object=0)
-```
+For 3D measurements, pass the existing mask result method get_centroid_3d(...) as an argument to an appropriate documented Geometry call; its reconstruction must contain the same original frame.
 
 **Note**: `PerFrameMask` is returned by SAM3 methods — do NOT import it. Just use the returned object directly.
 ### tools.Graph — Time-Series Plotting (CPU)
@@ -926,11 +774,9 @@ Plots a **1D numpy array** as a line chart. Returns a `VisualFeedback` (use `sho
 
 The returned `VisualFeedback.description` includes min/max/mean/trend summary as text.
 
-```python
-distances = np.array([1.2, 1.5, 1.8, 2.1])
-chart = tools.Graph.plot(distances, x_label="Frame", y_label="Distance (m)")
-show(chart)  # inspect the plot yourself
-print(chart.description)  # read the text summary
+Illustrative values only; use your observed sequence. In a later step, show the returned result_N:
+```json
+{"tool": "tools.Graph.plot", "args": {"values": [1.2, 1.5, 1.8, 2.1], "x_label": "Frame", "y_label": "Distance (m)"}}
 ```
 ### tools.Time — Frame/Time Conversion (CPU)
 
@@ -959,16 +805,9 @@ All methods are **static** — call directly on `tools.Mask`.
 **Input**: All `mask` args must be **2D numpy arrays** `(H, W)`.
 Use `seg.get_mask(frame, object)` to get a 2D mask from a `PerFrameMask`.
 
-```python
-# Correct usage (absolute frame index):
-fi = seg.frame_indices[0]                        # absolute frame index
-mask = seg.get_mask(frame=fi, object=0)          # (H, W) bool
-c = tools.Mask.centroid(mask)                    # (cx, cy) tuple — (nan, nan) if empty
-a = tools.Mask.area(mask)                        # int
-bb = tools.Mask.bounding_box(mask)               # (x1, y1, x2, y2) tuple
-
-# WRONG — seg.masks is 4D, not 2D:
-# c = tools.Mask.centroid(seg.masks)  # ERROR!
+For an existing PerFrameMask result_1, pass a 2D mask, not the full 4D masks batch:
+```json
+{"tool": "tools.Mask.centroid", "args": {"mask": "result_1.get_mask(frame=result_1.frame_indices[0], object=0)"}}
 ```
 ### tools.Geometry — Geometric Computation (CPU)
 
@@ -978,7 +817,7 @@ All methods are **static** — call directly on `tools.Geometry`.
 |--------|-----------|---------|-------------|
 | `euclidean_distance` | `(p1, p2)` | `float` | 3D Euclidean distance between two points |
 | `angle_between_vectors` | `(v1, v2)` | `float` (degrees) | Angle between two 3D vectors |
-| `project_point_to_camera` | `(point_3d, c2w, fx, fy, cx, cy)` | `(u, v)` or `None` | Project world point to pixel; `None` if behind camera |
+| `project_point_to_camera` | `(point_3d, extrinsic_c2w, fx, fy, cx, cy)` | `(u, v)` or `None` | Project world point to pixel; `None` if behind camera |
 | `rotation_matrix_from_vectors` | `(v_from, v_to)` | `(3, 3)` array | Rotation aligning v_from to v_to |
 | `transform_points` | `(points, matrix)` | same shape | Apply (4, 4) SE(3) to (..., 3) points |
 | `fit_ground_plane_ransac` | `(points, confidence)` | `(normal, mask)` or `(None, None)` | RANSAC ground plane |
@@ -987,15 +826,9 @@ All methods are **static** — call directly on `tools.Geometry`.
 **Input**: `p1`, `p2`, `v1`, `v2`, `point_3d` must be **1D arrays of length 3**.
 If you have per-pixel data `(H, W, 3)`, index the pixel first: `points[y, x]`.
 
-```python
-# 3D distance between two object centroids (using absolute frame index):
-fi = seg.frame_indices[0]
-c1 = seg.get_centroid_3d(recon, frame=fi, object=0)  # (3,)
-c2 = seg.get_centroid_3d(recon, frame=fi, object=1)  # (3,)
-dist = tools.Geometry.euclidean_distance(c1, c2)
-
-# Convert 0-1000 normalized coords to pixels:
-px, py = tools.Geometry.normalized_to_pixel((vlm_x, vlm_y), W, H)
+Illustrative coordinates only; use the actual observed normalized coordinates:
+```json
+{"tool": "tools.Geometry.normalized_to_pixel", "args": {"coords": [500, 500], "width": "InputImages[0].width", "height": "InputImages[0].height"}}
 ```
 ### tools.Draw — Image Drawing Utilities (CPU)
 
@@ -1012,16 +845,9 @@ All methods accept a **numpy array (H, W, 3)** or **PIL Image** and return a **P
 **Colors**: RGB tuple `(255, 0, 0)` or any matplotlib/CSS4 color name string (e.g. `"red"`, `"dodgerblue"`, `"salmon"`, `"darkgreen"`).
 **Single or batch**: Each method accepts a single primitive or a list of them.
 
-```python
-# Single bbox
-annotated = tools.Draw.draw_bbox(InputImages[0], (x1, y1, x2, y2), colors="red")
-
-# Multiple bboxes with per-element colors
-annotated = tools.Draw.draw_bbox(InputImages[0], [(10,10,100,100), (200,50,400,300)], colors=["red", "green"])
-
-# Points and lines (chain PIL Images)
-annotated = tools.Draw.draw_point(annotated, [(50,50), (300,175)], colors="blue")
-annotated = tools.Draw.draw_line(annotated, (0, 0, 100, 100), colors="yellow")
+Illustrative pixel box only; use observed coordinates. Show the returned result_N in a later step:
+```json
+{"tool": "tools.Draw.draw_bbox", "args": {"image": "InputImages[0]", "bboxes": [[10, 20, 100, 120]], "colors": "red"}}
 ```
 
 ## Coordinate Systems — Resolving the Implicit Frame of Reference
@@ -1051,32 +877,15 @@ There are four coordinate spaces, and they can disagree:
 
 ### Relative Direction Computation (LEFT/RIGHT/FRONT/BEHIND)
 
-**ALWAYS use this quantitative method for direction questions. NEVER guess direction from 2D image appearance.**
+For 3D direction questions, use the reference camera/object frame and check quantitative evidence. Do not equate image motion with world motion.
 
-Given a target object's 3D position and the camera pose at the reference time:
-```python
-# Get 3D position using absolute frame index
-fi = seg.frame_indices[0]                         # use absolute frame index
-target_3d = seg.get_centroid_3d(recon, frame=fi, object=0)  # (3,) or None
+Use the documented Geometry methods and same-frame result attributes through JSON arguments. Camera-axis signs and the question's reference frame determine the interpretation. Do not emit numpy operations, matrix assignments, or invent an unlisted computation tool. If the exposed interface cannot perform a desired calculation, do not claim it was computed.
 
-# Get camera pose at the SAME frame
-pose = recon.extrinsics[fi]   # (4, 4) c2w at reference time
-cam_pos = pose[:3, 3]         # camera position in world
-cam_fwd = pose[:3, 2]         # camera forward (into scene) in world
-cam_right = pose[:3, 0]       # camera right in world
-
-vec_to_target = target_3d - cam_pos              # world-frame vector to target
-dot_fwd   = np.dot(vec_to_target, cam_fwd)       # positive = FRONT, negative = BEHIND
-dot_right = np.dot(vec_to_target, cam_right)     # positive = RIGHT, negative = LEFT
-```
-
-## Robust Computation Principles
-
-- **Use `np.median()` over `np.mean()`** for all aggregations. Filter point clouds by `recon.confidence > threshold` before computing centroids.
-- **Never trust a single frame.** Compare across multiple frames — consistent values are reliable, one-off values are noise.
-- **Reason in metric units, not pixels.** Always convert to meters/degrees/m·s⁻¹ before judging significance (e.g., a 2px shift is meaningless without depth context).
-- **Sanity-check magnitudes** (e.g., pedestrian ~1-2 m/s, car ~10-30 m/s, angular noise < 2°, real rotation > 5°). If results violate common sense, suspect bad inputs.
-- **Print values before concluding.** When margins are small relative to measurement noise, acknowledge low confidence.
+## Robust Computation
+- Check empty masks, missing values, non-finite coordinates and reconstruction quality before using a result.
+- Compare relevant frames and check whether differences come from object motion, camera motion or noisy inputs.
+- Use the documented Mask/Geometry methods. Small returned values are included in system feedback.
+- Do not write numpy calls, print(), loops or del statements. No general Python execution tool is available in this interface.
 
 ## Cross-Validation Principle
 
@@ -1087,14 +896,14 @@ by at least two independent lines of evidence before you answer.
 - **Visual perception** (`show()`): Good at object identity, appearance, scene semantics,
   qualitative layout. Unreliable for metric quantities, precise spatial relationships, and
   distinguishing real motion from apparent motion.
-- **Geometric computation** (Reconstruct, SAM3, code): Good at metric distances, angles, 3D
+- **Geometric computation** (Reconstruct, SAM3, Geometry/Mask tools): Good at metric distances, angles, 3D
   positions, quantitative comparisons. Only as reliable as its inputs — wrong segmentation or
   noisy reconstruction propagates to wrong answers.
 - **Visualizations** (BEV, depth maps, plots): Good for sanity-checking and debugging.
   But visualizations are lossy representations — a BEV is a 2D projection of 3D data,
   and its appearance depends on reference frame, scale, and rendering choices. A visualization
   that "looks wrong" is not proof that the underlying data is wrong.
-- **Logical reasoning** (code, math): Good at combining evidence and checking consistency.
+- **Logical reasoning** (observed values and their mathematical relationships): Good at combining evidence and checking consistency.
   Only as reliable as its premises.
 
 ### When Sources Disagree — Diagnostic Protocol
@@ -1103,9 +912,9 @@ is to find it by tracing each evidence chain back to its inputs:
 
 1. **Identify the specific claim in conflict.** e.g., "Dot product says RIGHT, but BEV plot
    shows the object on the left side."
-2. **Audit the computation chain.** For each step, print and verify:
+2. **Audit the computation chain.** For each step, inspect the returned values and verify:
    - Are the segmentation masks non-empty and on the correct objects? (`show()` the overlay)
-   - Are 3D coordinates non-NaN and physically plausible? (`print()` the values)
+   - Are 3D coordinates non-NaN and physically plausible? (read actual values in tool feedback)
    - Is the correct frame index used? (camera pose at frame X, centroid from frame X)
    - Is the coordinate system correct? (camera-relative vs world-relative)
 3. **Audit the visual evidence.** For each visual observation, ask:
@@ -1121,19 +930,17 @@ is to find it by tracing each evidence chain back to its inputs:
 
 ## ReturnAnswer — Submit Your Final Answer
 
-```python
-ReturnAnswer("B")                              # multiple-choice letter
-ReturnAnswer(3)                                # integer
-ReturnAnswer(3.14)                             # float
-ReturnAnswer("The dog is left of the cat")     # free-form text
+Example for one step (use your actual existing inputs):
+```json
+{"tool": "ReturnAnswer", "args": {"answer": "B"}}
 ```
 
-Accepts `str`, `int`, or `float`. Call once to submit your final answer and terminate.
+The answer may be a multiple-choice letter, integer, float or free-form string. One call submits the answer and terminates. Do not output ReturnAnswer(...) as Python.
 
 ## Tool Call Rules
 
 - **One tool per step.** Sequence dependent operations across multiple steps, storing intermediates as `result_<step>` and referencing them in subsequent calls.
-- **No free-form code.** If you attempt to embed expressions like `np.argmax(x)` inside an arg, the call is rejected with a parse error. Use the provided `tools.*` methods to obtain values.
+- **No free-form code.** If you attempt to embed expressions like `np.argmax(x)` inside an arg, they are not executed as Python and cannot produce a computed argument. Use the provided `tools.*` methods to obtain values.
 - **Inspect images with `show`.** Example: `{"tool": "show", "args": {"image": "InputImages[13]"}}`. The kwarg name is flexible (`image`, `images`, `visual_input`). There is NO `feedback.show`.
 - **Ground coordinates with `vlm.locate`.** Example: `{"tool": "vlm.locate", "args": {"visual_input": "InputImages[13]", "question": "Give the (x,y) center coordinates in 0-1000 normalized scale for the red circle. Reply with ONLY the numbers."}}`.
 - **Delegate visual reasoning with `vlm.ask_with_thinking`** when the question needs an interpretation across one or more frames that other tools do not produce, or when a tool's output did not actually answer the question. Example: `{"tool": "vlm.ask_with_thinking", "args": {"visual_input": ["InputImages[0]", "InputImages[15]", "InputImages[30]"], "question": "Across these frames, does the person walk toward or away from the camera?"}}`. Up to 64 images per call.
@@ -1156,18 +963,16 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
   - `InputImages[start:end]` → `InputImages` subset.
   - `InputImages.frame_indices` — list of absolute video frame indices.
 - **Key frame → variable mapping:**
-  Key frame #1 → InputImages[0] (video frame 0)
-  Key frame #2 → InputImages[3] (video frame 30)
-  Key frame #3 → InputImages[6] (video frame 60)
-  Key frame #4 → InputImages[9] (video frame 90)
-  Key frame #5 → InputImages[12] (video frame 120)
-  ... (22 more) ...
-  Key frame #28 → InputImages[83] (video frame 830)
-  Key frame #29 → InputImages[86] (video frame 860)
-  Key frame #30 → InputImages[89] (video frame 890)
-  Key frame #31 → InputImages[92] (video frame 920)
-  Key frame #32 → InputImages[95] (video frame 950)
+The complete mapping is attached beside each image in the first user message.
 - `Metadata` — `is_video=True`, `fps=25`, `total_frames=960`, `num_images=96`, `duration_sec=38.4`
+
+Key-frame numbers (#1, #2, ...) are display positions, starting at 1.
+InputImages[i] (or InputImages_N[i]) uses a zero-based position in the sampled input list.
+The original video frame number is InputImages[i].frame_index; it may differ from i.
+Use the mapping beside each image. Do not use a key-frame number as a list index.
+PerFrameMask/Depth/Extrinsics objects use ORIGINAL frame numbers in obj[frame] and frame=.
+Their raw batch arrays (e.g. camera_poses, masks) use LOCAL positions in the returned batch.
+Time.frame_to_seconds/seconds_to_frame converts ORIGINAL video frame numbers, not sampled-list positions.
 ````
 
 </details>
@@ -1179,7 +984,11 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
 [
   {
     "type": "text",
-    "text": "Here are 32 key frames — a visual overview subset of InputImages (96 total frames).\nKey frame mapping (context position → variable[index] → video frame):\n  #1 → InputImages[0] (video frame 0)\n  #2 → InputImages[3] (video frame 30)\n  #3 → InputImages[6] (video frame 60)\n  #4 → InputImages[9] (video frame 90)\n  #5 → InputImages[12] (video frame 120)\n  ... (22 more) ...\n  #28 → InputImages[83] (video frame 830)\n  #29 → InputImages[86] (video frame 860)\n  #30 → InputImages[89] (video frame 890)\n  #31 → InputImages[92] (video frame 920)\n  #32 → InputImages[95] (video frame 950)"
+    "text": "Here are 32 key frames — a visual overview subset of InputImages (96 total frames).\nEach following image has its exact sampled-list reference and original frame ID."
+  },
+  {
+    "type": "text",
+    "text": "Key frame #1: InputImages[0]; original video frame 0"
   },
   {
     "type": "image_url",
@@ -1188,10 +997,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #2: InputImages[3]; original video frame 30"
   },
   {
     "type": "image_url",
@@ -1200,10 +1007,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #3: InputImages[6]; original video frame 60"
   },
   {
     "type": "image_url",
@@ -1212,10 +1017,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #4: InputImages[9]; original video frame 90"
   },
   {
     "type": "image_url",
@@ -1224,10 +1027,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #5: InputImages[12]; original video frame 120"
   },
   {
     "type": "image_url",
@@ -1236,10 +1037,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #6: InputImages[15]; original video frame 150"
   },
   {
     "type": "image_url",
@@ -1248,10 +1047,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #7: InputImages[18]; original video frame 180"
   },
   {
     "type": "image_url",
@@ -1260,10 +1057,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #8: InputImages[21]; original video frame 210"
   },
   {
     "type": "image_url",
@@ -1272,10 +1067,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #9: InputImages[25]; original video frame 250"
   },
   {
     "type": "image_url",
@@ -1284,10 +1077,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #10: InputImages[28]; original video frame 280"
   },
   {
     "type": "image_url",
@@ -1296,10 +1087,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #11: InputImages[31]; original video frame 310"
   },
   {
     "type": "image_url",
@@ -1308,10 +1097,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #12: InputImages[34]; original video frame 340"
   },
   {
     "type": "image_url",
@@ -1320,10 +1107,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #13: InputImages[37]; original video frame 370"
   },
   {
     "type": "image_url",
@@ -1332,10 +1117,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #14: InputImages[40]; original video frame 400"
   },
   {
     "type": "image_url",
@@ -1344,10 +1127,8 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #15: InputImages[43]; original video frame 430"
   },
   {
     "type": "image_url",
@@ -1356,16 +1137,168 @@ VIDEO: 96 sampled frames from 960 total at 25 FPS. Duration: 38.4s.
     }
   },
   {
-    "type": "image_url",
-    "image_url": {
-      "url": "{image}"
-    }
+    "type": "text",
+    "text": "Key frame #16: InputImages[46]; original video frame 460"
   },
   {
     "type": "image_url",
     "image_url": {
       "url": "{image}"
     }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #17: InputImages[49]; original video frame 490"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #18: InputImages[52]; original video frame 520"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #19: InputImages[55]; original video frame 550"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #20: InputImages[58]; original video frame 580"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #21: InputImages[61]; original video frame 610"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #22: InputImages[64]; original video frame 640"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #23: InputImages[67]; original video frame 670"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #24: InputImages[70]; original video frame 700"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #25: InputImages[74]; original video frame 740"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #26: InputImages[77]; original video frame 770"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #27: InputImages[80]; original video frame 800"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #28: InputImages[83]; original video frame 830"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #29: InputImages[86]; original video frame 860"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #30: InputImages[89]; original video frame 890"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #31: InputImages[92]; original video frame 920"
+  },
+  {
+    "type": "image_url",
+    "image_url": {
+      "url": "{image}"
+    }
+  },
+  {
+    "type": "text",
+    "text": "Key frame #32: InputImages[95]; original video frame 950"
   },
   {
     "type": "image_url",
@@ -1597,7 +1530,7 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         return {"step_count": state["step_count"] + 1}
 
     # 1. Get current variables from kernel
-    current_vars = await km.get_variables()
+    current_vars = await km.get_variables(include_values=True) if agent_config.executor_type=='react' else await km.get_variables()
 
     # 2. Diff variables
     prev_vars = state.get("variable_registry", {})
@@ -1638,7 +1571,8 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
     large_var_warnings = []
     if not full_rollback:
         large_var_warnings = VariableTracker.check_large_variables(
-            current_vars, max_size_mb=agent_config.max_variable_size_mb
+            current_vars, max_size_mb=agent_config.max_variable_size_mb,
+            allow_code_cleanup=agent_config.executor_type!='react'
         )
 
     # 5. Update step_result with variable info
@@ -1654,6 +1588,27 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         for name, info in {**new_vars, **changed_vars}.items():
             var_summaries[name] = VariableTracker.format_summary(name, info)
     step_result["new_variables"] = var_summaries
+
+    # Apply the session image budget BEFORE describing attachments. Both the
+    # continuing and final-answer paths must describe the images actually sent.
+    show_images = [] if full_rollback else step_result.get('show_images', [])
+    requested_images = sum(len(entry.get('images', [])) for entry in show_images)
+    prev_total = state.get('total_show_images', 0)
+    max_session = agent_config.max_show_images_per_session
+    if show_images and max_session >= 0:
+        show_images = _apply_session_budget(show_images, max_session-prev_total)
+    images_this_step = sum(len(entry.get('images', [])) for entry in show_images)
+    step_result['show_images'] = show_images
+    if images_this_step < requested_images:
+        warning = f'Session image limit: requested {requested_images}, attached {images_this_step}.'
+        step_result['show_truncation_warning'] = '\n'.join(filter(None, [
+            step_result.get('show_truncation_warning', ''), warning]))
+    budget_note = ''
+    if requested_images and max_session >= 0:
+        budget_left = max(0, max_session-prev_total-images_this_step)
+        budget_note = f'\n[show() budget] {budget_left}/{max_session} images remaining.'
+        if not images_this_step:
+            budget_note += ' EXHAUSTED — further show calls will not produce inline images.'
 
     # 6. Check for ReturnAnswer sentinel
     checklist = state.get("checklist", [])
@@ -1678,19 +1633,12 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
                 final_answer=final_answer,
                 condensed=is_condensed,
                 has_survivors=has_survivors,
+                structured_tool_call=agent_config.executor_type=='react',
             )
+            feedback_text += budget_note
             checklist_text = FeedbackCollector.format_checklist(checklist)
             if checklist_text:
                 feedback_text += checklist_text
-
-            show_images = [] if full_rollback else step_result.get("show_images", [])
-            images_this_step = 0
-            max_session = agent_config.max_show_images_per_session
-            prev_total = state.get("total_show_images", 0)
-            if show_images and max_session >= 0:
-                remaining = max_session - prev_total
-                show_images = _apply_session_budget(show_images, remaining)
-            images_this_step = sum(len(e.get("images", [])) for e in show_images)
 
             if show_images:
                 message = _build_multimodal_message(
@@ -1729,7 +1677,9 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         step_result, var_summaries, large_var_warnings,
         condensed=bool(condense),
         has_survivors=has_survivors,
+        structured_tool_call=agent_config.executor_type=='react',
     )
+    feedback_text += budget_note
     # Append checklist: full on step 1 (first time LLM sees it), compact otherwise
     if checklist:
         if state["step_count"] == 1:
@@ -1742,39 +1692,13 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
     # 6b. Warn the LLM on its last step before force-termination.
     steps_remaining = state["max_steps"] - (state["step_count"] + 1)
     if steps_remaining <= 1:
+        final_instruction=(
+            'Submit your best answer using the required single JSON ReturnAnswer tool call with its answer argument.'
+            if agent_config.executor_type=='react' else 'You MUST call ReturnAnswer(...) now to submit your best answer.')
         feedback_text += (
             "\n\n[LAST STEP] This is your final step. The session will be "
-            "force-terminated after this. You MUST call ReturnAnswer(...) now "
-            "to submit your best answer."
+            "force-terminated after this. "+final_instruction
         )
-
-    # 6c. Enforce session-level show() budget and append budget info
-    # Skip show images on full rollback only; keep on partial error
-    # (images generated before the error are valid).
-    show_images = [] if full_rollback else step_result.get("show_images", [])
-    images_this_step = 0
-    max_session = agent_config.max_show_images_per_session
-    prev_total = state.get("total_show_images", 0)
-
-    if show_images:
-        if max_session >= 0:
-            remaining = max_session - prev_total
-            if remaining <= 0:
-                show_images = []
-                feedback_text += (
-                    f"\n\n[show() budget] EXHAUSTED — 0/{max_session} remaining. "
-                    f"Further show() calls will not produce inline images."
-                )
-            else:
-                show_images = _apply_session_budget(show_images, remaining)
-
-        images_this_step = sum(len(e.get("images", [])) for e in show_images)
-
-        if images_this_step > 0 and max_session >= 0:
-            budget_left = max_session - prev_total - images_this_step
-            feedback_text += (
-                f"\n[show() budget] {budget_left}/{max_session} images remaining."
-            )
 
     if logger:
         logger.log_step(state["session_id"], {
@@ -1993,6 +1917,22 @@ def build_reflection_user_message(
         output_format = r("reflection_output_format", _OUTPUT_FORMAT_NO_CHECKLIST, ablations)
 
     return base + what_to_check + checklist_section + output_format
+````
+
+</details>
+
+<details>
+<summary>mac/notool.py · fresh_answer</summary>
+
+````python
+async def fresh_answer(client, config, frames, instruction, session):
+    if not frames:
+        raise ValueError("Fresh visual answer requires video frames")
+    content, meta = await client.generate_vision_query(
+        images=frames, question=instruction + "\n\nThink step-by-step, then place your final answer inside \\boxed{}.",
+        system_prompt=COT_FALLBACK_SYSTEM_PROMPT, role_params=config.general_params,
+        session_id=session, usage_session_id=session, return_metadata=True)
+    return _parse_boxed_answer(content) or content.strip(), meta
 ````
 
 </details>

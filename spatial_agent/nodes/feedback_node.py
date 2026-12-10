@@ -136,6 +136,12 @@ def _condense_error_ai_message(
     Falls back to a short snippet if the error line cannot be determined.
     """
     purpose = llm_response.get("purpose", "unknown")
+    if executor_type == "react" and llm_response.get("tool_call") is not None:
+        from spatial_agent.config import get_config
+        if get_config().structured_json_history:
+            from spatial_agent.mac.format import format_response
+            return format_response({**llm_response, "purpose": purpose,
+                "reasoning": "[errored — condensed]", "next_goal": "[errored — condensed]"})
     error = step_result.get("error", "")
     code = step_result.get("code", "")
 
@@ -209,7 +215,7 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         return {"step_count": state["step_count"] + 1}
 
     # 1. Get current variables from kernel
-    current_vars = await km.get_variables()
+    current_vars = await km.get_variables(include_values=True) if agent_config.executor_type=='react' else await km.get_variables()
 
     # 2. Diff variables
     prev_vars = state.get("variable_registry", {})
@@ -250,7 +256,8 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
     large_var_warnings = []
     if not full_rollback:
         large_var_warnings = VariableTracker.check_large_variables(
-            current_vars, max_size_mb=agent_config.max_variable_size_mb
+            current_vars, max_size_mb=agent_config.max_variable_size_mb,
+            allow_code_cleanup=agent_config.executor_type!='react'
         )
 
     # 5. Update step_result with variable info
@@ -266,6 +273,27 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         for name, info in {**new_vars, **changed_vars}.items():
             var_summaries[name] = VariableTracker.format_summary(name, info)
     step_result["new_variables"] = var_summaries
+
+    # Apply the session image budget BEFORE describing attachments. Both the
+    # continuing and final-answer paths must describe the images actually sent.
+    show_images = [] if full_rollback else step_result.get('show_images', [])
+    requested_images = sum(len(entry.get('images', [])) for entry in show_images)
+    prev_total = state.get('total_show_images', 0)
+    max_session = agent_config.max_show_images_per_session
+    if show_images and max_session >= 0:
+        show_images = _apply_session_budget(show_images, max_session-prev_total)
+    images_this_step = sum(len(entry.get('images', [])) for entry in show_images)
+    step_result['show_images'] = show_images
+    if images_this_step < requested_images:
+        warning = f'Session image limit: requested {requested_images}, attached {images_this_step}.'
+        step_result['show_truncation_warning'] = '\n'.join(filter(None, [
+            step_result.get('show_truncation_warning', ''), warning]))
+    budget_note = ''
+    if requested_images and max_session >= 0:
+        budget_left = max(0, max_session-prev_total-images_this_step)
+        budget_note = f'\n[show() budget] {budget_left}/{max_session} images remaining.'
+        if not images_this_step:
+            budget_note += ' EXHAUSTED — further show calls will not produce inline images.'
 
     # 6. Check for ReturnAnswer sentinel
     checklist = state.get("checklist", [])
@@ -290,19 +318,12 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
                 final_answer=final_answer,
                 condensed=is_condensed,
                 has_survivors=has_survivors,
+                structured_tool_call=agent_config.executor_type=='react',
             )
+            feedback_text += budget_note
             checklist_text = FeedbackCollector.format_checklist(checklist)
             if checklist_text:
                 feedback_text += checklist_text
-
-            show_images = [] if full_rollback else step_result.get("show_images", [])
-            images_this_step = 0
-            max_session = agent_config.max_show_images_per_session
-            prev_total = state.get("total_show_images", 0)
-            if show_images and max_session >= 0:
-                remaining = max_session - prev_total
-                show_images = _apply_session_budget(show_images, remaining)
-            images_this_step = sum(len(e.get("images", [])) for e in show_images)
 
             if show_images:
                 message = _build_multimodal_message(
@@ -341,7 +362,9 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         step_result, var_summaries, large_var_warnings,
         condensed=bool(condense),
         has_survivors=has_survivors,
+        structured_tool_call=agent_config.executor_type=='react',
     )
+    feedback_text += budget_note
     # Append checklist: full on step 1 (first time LLM sees it), compact otherwise
     if checklist:
         if state["step_count"] == 1:
@@ -354,39 +377,13 @@ async def feedback_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
     # 6b. Warn the LLM on its last step before force-termination.
     steps_remaining = state["max_steps"] - (state["step_count"] + 1)
     if steps_remaining <= 1:
+        final_instruction=(
+            'Submit your best answer using the required single JSON ReturnAnswer tool call with its answer argument.'
+            if agent_config.executor_type=='react' else 'You MUST call ReturnAnswer(...) now to submit your best answer.')
         feedback_text += (
             "\n\n[LAST STEP] This is your final step. The session will be "
-            "force-terminated after this. You MUST call ReturnAnswer(...) now "
-            "to submit your best answer."
+            "force-terminated after this. "+final_instruction
         )
-
-    # 6c. Enforce session-level show() budget and append budget info
-    # Skip show images on full rollback only; keep on partial error
-    # (images generated before the error are valid).
-    show_images = [] if full_rollback else step_result.get("show_images", [])
-    images_this_step = 0
-    max_session = agent_config.max_show_images_per_session
-    prev_total = state.get("total_show_images", 0)
-
-    if show_images:
-        if max_session >= 0:
-            remaining = max_session - prev_total
-            if remaining <= 0:
-                show_images = []
-                feedback_text += (
-                    f"\n\n[show() budget] EXHAUSTED — 0/{max_session} remaining. "
-                    f"Further show() calls will not produce inline images."
-                )
-            else:
-                show_images = _apply_session_budget(show_images, remaining)
-
-        images_this_step = sum(len(e.get("images", [])) for e in show_images)
-
-        if images_this_step > 0 and max_session >= 0:
-            budget_left = max_session - prev_total - images_this_step
-            feedback_text += (
-                f"\n[show() budget] {budget_left}/{max_session} images remaining."
-            )
 
     if logger:
         logger.log_step(state["session_id"], {

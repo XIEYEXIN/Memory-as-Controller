@@ -163,6 +163,28 @@ class SpatialAgentConfig:
     #                 enable_planning=false to match the paper's baseline.
     executor_type: str = "code"
 
+    # Local comparison: the native graph is shared by both arms. Only the
+    # next-action proposal/selection is replaced in memory_controller mode.
+    controller_mode: str = "react"
+    structured_json_history: bool = True
+    mac_candidate_count: int = 4
+    mac_max_samples: int = 6
+    mac_temperature: float = 1.5
+    mac_beta: float = 2.0
+    spatial_protocol: str = "v2"
+    decode_seed: int = 42
+    mac_seed: int = 42
+    evaluator_params: LLMRoleParams = field(default_factory=lambda: LLMRoleParams(
+        max_tokens=2048, temperature=0.0, enable_thinking=False))
+    llm_timeout_sec: int = 3600
+    context_window: int = 65536
+    context_margin: int = 256
+    enforce_context_budget: bool = True
+    context_output_policy: str = "strict"  # new-run wrapper explicitly opts into adaptive
+    context_min_output_tokens: int = 1024
+    continue_on_context_exhaustion: bool = False
+    compact_traces: bool = True
+
     # --- Tools ---
     tools_to_use: List[str] = field(
         default_factory=lambda: ["Reconstruct", "SAM3"]
@@ -309,6 +331,7 @@ class SpatialAgentConfig:
             "planning": "planning_params",
             "general": "general_params",
             "reflection": "reflection_params",
+            "evaluator": "evaluator_params",
         }
         for role_name, attr_name in role_map.items():
             if role_name in roles:

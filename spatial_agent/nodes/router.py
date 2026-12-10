@@ -190,6 +190,9 @@ def _extract_partial_answer(state: AgentState) -> str:
     messages = state.get("messages", [])
     for msg in reversed(messages[-10:]):
         content = msg.content if hasattr(msg, "content") else str(msg)
+        if isinstance(content, list):
+            content = "\n".join(p if isinstance(p, str) else p.get("text", "")
+                                for p in content if isinstance(p, (str, dict)))
         # Look for explicit answer mentions like "answer is B" or "The answer: A"
         m = re.search(r"(?:answer|choice)\s*(?:is|:)\s*([A-Z])\b", content, re.IGNORECASE)
         if m:

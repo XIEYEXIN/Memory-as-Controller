@@ -559,6 +559,8 @@ class Reconstruction(PerFrameData):
         Returns:
             ``VisualFeedback`` containing the rendered BEV image.
         """
+        if ref_frame not in self._frame_indices and ref_frame != 0:
+            raise KeyError(f'Reference frame {ref_frame} not present; choose an original frame ID from {self._frame_indices}')
         # Auto-segment from prompts if no masks provided
         if prompts is not None and masks is None:
             masks = self._segment_from_prompts(prompts)
@@ -675,11 +677,12 @@ class Reconstruction(PerFrameData):
 
         # -- Reference camera alignment --
         # ref_frame is an absolute frame index; convert to local array index.
-        # Fallback: if the absolute index is not found, use local 0.
+        # Preserve default 0 as the first-frame alias, but never reinterpret
+        # another missing original ID as a clipped local batch position.
         if ref_frame in self._frame_indices:
             ref = self._frame_indices.index(ref_frame)
         else:
-            ref = max(0, min(ref_frame, len(camera_poses) - 1))
+            ref = 0
         cam_fwd_3d = camera_poses[ref][:3, 2]
         fwd_xz = np.array([cam_fwd_3d[0], cam_fwd_3d[2]], dtype=np.float64)
         fwd_norm = np.linalg.norm(fwd_xz)

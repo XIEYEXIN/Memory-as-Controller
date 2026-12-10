@@ -47,7 +47,10 @@ def generate_session_report(
     # Read trace events
     trace_path = os.path.join(session_dir, "trace.jsonl")
     events = []
-    if os.path.exists(trace_path):
+    if os.path.exists(trace_path+'.gz'):
+        from spatial_agent.mac.storage import iter_events
+        events = list(iter_events(trace_path+'.gz'))
+    elif os.path.exists(trace_path):
         with open(trace_path) as f:
             for line in f:
                 line = line.strip()
