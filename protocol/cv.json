@@ -1,17 +1,14 @@
 {
   "benchmark": "cvbench",
   "executor_type": "react",
-  "controller_mode": "react",
+  "controller_mode": "notool",
   "structured_json_history": true,
   "max_steps": 30,
   "max_failures": 30,
   "max_tool_calls": -1,
-  "enable_planning": true,
+  "enable_planning": false,
   "enable_reflection": false,
-  "tools_to_use": [
-    "Reconstruct",
-    "SAM3"
-  ],
+  "tools_to_use": [],
   "reconstruct_backend": "da3",
   "reconstruct_max_frames": 64,
   "num_key_frames": 8,
