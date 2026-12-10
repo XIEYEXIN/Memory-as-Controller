@@ -508,7 +508,7 @@ Do not include any text after the answer.
 <summary>EARLY</summary>
 
 ````text
-During the first 8 rounds, prefer gathering discriminating evidence. Use ReturnAnswer early if the available evidence already suffices.
+During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
 ````
 
 </details>
@@ -538,7 +538,7 @@ Registered functions:
 <summary>LIST4</summary>
 
 ````text
-Propose four distinct alternative actions for the SAME current state in one reply. Write each separate JSON action inside <candidate> and </candidate>. None has run. When the evidence already supports a particular answer, include ReturnAnswer among the alternatives. Use only currently available images and observations. Write four complete blocks. Each block contains only one JSON object with tool and args. No text outside the blocks.
+Propose four distinct alternative actions for the SAME current image and history. None has run. Write each alternative as one JSON object with tool and args inside its own <candidate> and </candidate> block. Use only available image IDs and observations. If the evidence supports an answer, include it as {"tool":"ReturnAnswer","args":{"answer":"<option letter>"}} in a candidate block. The Answer: line is for the executed final reply. Output only complete candidate blocks.
 ````
 
 </details>
@@ -556,11 +556,11 @@ Represent the next action as compact canonical JSON with sorted keys, using the 
 <summary>N</summary>
 
 ````text
-Score the expected evidence gain of this tool action. Use its actual arguments and the successful observations in information. The action has not run.
-+1: It can supply a missing observation or necessary input that helps distinguish answers. Locating an object, obtaining its mask, establishing scale, or connecting views can each be a useful single step.
-0: An ordinary recheck, a rephrased question, or an unclear gain. Different overlapping crop coordinates do not by themselves add evidence.
--1: The target is already resolved and this repetition adds nothing relevant, the output is unrelated, or the final round cannot use the intermediate result.
-A new attribute on the same image or a targeted check of an unreliable observation can earn +1. A query label, successful execution, or an object reference does not establish what the image shows. The main agent saw images; you see text and provenance.
+Score the expected evidence gain of this proposed action for the image question. Read the tool arguments and the successful observations in information. The candidate has not run.
++1: The action can reveal a needed detail or produce an input for a useful next step. Examples include locating an object to crop, reading characters from a sign, or comparing two specified regions by relative depth.
+0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
+-1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
+Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
 ````
 
 </details>
@@ -569,11 +569,11 @@ A new attribute on the same image or a targeted check of an unreliable observati
 <summary>G</summary>
 
 ````text
-Check the tool interface, execution prerequisites, and exact repetition against executed history. Apply the first applicable rule.
--1: The tool is missing, a required argument is absent, an argument violates the type, dimensions or index bounds, or a variable is missing or rolled back. Name the field.
--1: prior_identical_steps is nonempty. Cite a matching step. An empty list rules out an exact repeat. A different image, query, variable expression, number, or image order makes the calls distinct even with the same tool and target.
-0: A specific execution prerequisite cannot be verified. Name it.
-+1: The call is valid and has no exact match. Exploration, verification and preparation can all be valid. Ignore expected gain, claims about image content, and whether the call alone solves the task.
+Check whether this action can execute under its MuSE tool contract and whether it exactly repeats an executed call. Apply the first matching rule.
+-1: The function or a required field is missing, a value has the wrong type, a bounding box violates the function's coordinate rules, or the action refers to an image ID known to be unavailable. Identify the field.
+-1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
+0: A necessary input cannot be verified from the record. Identify what is uncertain.
++1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
 Tool contract:
 {selected function schema(s)}
 ````
@@ -611,7 +611,7 @@ Reference questions and correct answers from separate images illustrate the answ
 <summary>V3_FORMAT</summary>
 
 ````text
-For each ID return -1, 0, or +1 and one complete English sentence giving the decisive reason. Aim for 6-12 words; use at most 18 words and 140 characters. End with a period. Do not use line breaks, lists, or a chain of reasoning. Return only the required JSON.
+Return a JSON object with score (-1, 0, or +1) and reason for this one candidate. Give the decisive reason in one complete English sentence ending with a period. Aim for 6-12 words and use at most 18 words and 140 characters. Omit lists and line breaks.
 ````
 
 </details>
@@ -653,14 +653,6 @@ Answer the image question using the supplied original images. Follow the respons
 
 </details>
 
-<details>
-<summary>V3 单候选输出补充指令</summary>
-
-````text
-This request contains one candidate. Return its score and reason.
-````
-
-</details>
 
 <details>
 <summary>N/G/S · 每次发送的 user record 样式</summary>
@@ -805,11 +797,11 @@ OCR:
   "consistency": {
     "-1": [
       "The call appears invalid or exactly repeats a previous call.",
-      "Check the arguments, available variables, and previous calls before selecting another action."
+      "Check the arguments, available image IDs, and previous calls before selecting another action."
     ],
     "0": [
       "An execution prerequisite remains uncertain.",
-      "Verify the required input or variable before relying on this call."
+      "Verify the required image or argument before relying on this call."
     ],
     "1": [
       "The call appears executable and distinct from earlier calls.",

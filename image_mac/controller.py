@@ -150,7 +150,7 @@ class Selector:
                             score=labels[i];ev,adv=p.FEEDBACK[axis][score]
                             return axis,dict(score=score,evaluation=ev,suggestion=adv,probabilities=probs)
                         schema=p.RESPONSE_FORMAT if v4 else V3_SCHEMA
-                        fmt=p.FORMAT if v4 else p.V3_FORMAT+' This request contains one candidate. Return its score and reason.'
+                        fmt=p.FORMAT if v4 else p.V3_FORMAT
                         msg,finish=await self.wire.generation([dict(role='system',content=rubric+'\n'+fmt),dict(role='user',content=canonical(state))],
                             0.1 if v4 else 0,stable_seed(self.seed,self.qid,step,phase,index,axis,attempt),4096,axis,schema=schema)
                         if finish!='stop':raise ValueError(f'Incomplete review: {finish}')
