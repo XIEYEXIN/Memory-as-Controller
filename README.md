@@ -45,7 +45,7 @@
 python -m spatial_agent.entrypoints.run --dataset protocol/dataset.json --model protocol/model.json --work_dir results/local
 ```
 
-源码取自本机冻结快照 `qwen35-9b-vsi100-v4-jev-seed42`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
+源码取自本机冻结快照 `qwen35-9b-vsi100-v4-jev-seed42`，逐个校验 manifest 的 Python 文件哈希。配置保留固定题单 ID，模型地址可更换。
 
 ## 实际评审消息
 
