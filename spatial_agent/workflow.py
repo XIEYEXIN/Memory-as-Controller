@@ -135,13 +135,15 @@ class SpatialAgentWorkflow:
         graph = StateGraph(AgentState)
 
         graph.add_node("init_node", init_node)
-        graph.add_node("plan_node", plan_node)
+        from spatial_agent.mac.v3_harness import observed_plan, fresh_terminate
+        v3 = self.config.spatial_protocol == "v3"
+        graph.add_node("plan_node", observed_plan if v3 else plan_node)
         graph.add_node("llm_step_node", llm_step_node)
         graph.add_node("execute_node", execute_node)
         from spatial_agent.mac.memory import feedback_with_memory
         graph.add_node("feedback_node", feedback_with_memory)
         graph.add_node("reflection_node", reflection_node)
-        graph.add_node("force_terminate", force_terminate)
+        graph.add_node("force_terminate", fresh_terminate if v3 else force_terminate)
 
         graph.set_entry_point("init_node")
         graph.add_edge("init_node", "plan_node")

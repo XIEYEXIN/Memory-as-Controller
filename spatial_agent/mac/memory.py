@@ -67,6 +67,8 @@ async def feedback_with_memory(state, config):
         status='error' if step.get('error') else 'success',
         planner_content={k: response[k] for k in ('purpose', 'reasoning', 'next_goal')},
         observation=observation(step, feedback, delivered_images))
+    if ac.spatial_protocol == 'v3':
+        record.pop('planner_content')
     result['mac_history'] = [*state.get('mac_history', []), record]
     return result
 

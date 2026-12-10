@@ -171,6 +171,7 @@ class SpatialAgentConfig:
     mac_max_samples: int = 6
     mac_temperature: float = 1.5
     mac_beta: float = 2.0
+    spatial_protocol: str = "v2"
     mac_seed: int = 42
     evaluator_params: LLMRoleParams = field(default_factory=lambda: LLMRoleParams(
         max_tokens=2048, temperature=0.0, enable_thinking=False))
@@ -178,6 +179,9 @@ class SpatialAgentConfig:
     context_window: int = 65536
     context_margin: int = 256
     enforce_context_budget: bool = True
+    context_output_policy: str = "strict"  # new-run wrapper explicitly opts into adaptive
+    context_min_output_tokens: int = 1024
+    continue_on_context_exhaustion: bool = False
     compact_traces: bool = True
 
     # --- Tools ---

@@ -1,5 +1,5 @@
 {
-  "benchmark": "videomme",
+  "benchmark": "vsibench_unbiased",
   "executor_type": "react",
   "controller_mode": "memory_controller",
   "structured_json_history": true,
@@ -27,5 +27,9 @@
   "compact_traces": true,
   "generate_report": false,
   "gpu_server": "auto",
-  "video_max_fps": 1
+  "spatial_protocol": "v3",
+  "context_output_policy": "adaptive",
+  "context_min_output_tokens": 1024,
+  "continue_on_context_exhaustion": true,
+  "mac_temperature": 1.8
 }

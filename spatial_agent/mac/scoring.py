@@ -31,9 +31,18 @@ async def post(client, path, payload):
         return response.json()
 
 
-async def check_budget(client, messages, output_tokens, extra=None):
+async def check_budget(client, messages, output_tokens, extra=None, *, allow_adapt=False,
+                       session=None, purpose=None):
+    policy_name = client.config.context_output_policy
+    if policy_name not in ('strict', 'adaptive'):
+        raise ValueError('context_output_policy must be strict or adaptive')
+    minimum = client.config.context_min_output_tokens
+    if type(minimum) is not int or minimum < 1:
+        raise ValueError('context_min_output_tokens must be a positive integer')
     if not client.config.enforce_context_budget:
-        return
+        if policy_name == 'adaptive':
+            raise ValueError('Adaptive output budgeting requires enforce_context_budget=true')
+        return output_tokens
     payload = dict(model=client._model, messages=messages, add_generation_prompt=True)
     if extra:
         for key in ('chat_template_kwargs', 'continue_final_message', 'add_generation_prompt'):
@@ -43,9 +52,22 @@ async def check_budget(client, messages, output_tokens, extra=None):
     count = body.get('count', len(body.get('tokens', [])))
     if type(count) is not int or count <= 0:
         raise ValueError('Tokenizer did not return a positive input-token count')
-    if count+output_tokens+client.config.context_margin > client.config.context_window:
+    available = client.config.context_window - count - client.config.context_margin
+    if available < output_tokens and allow_adapt and policy_name == 'adaptive':
+        floor = min(output_tokens, minimum)
+        if available >= floor:
+            from spatial_agent.mac.storage import event
+            if session and client.config.enable_logging and client.config.compact_traces:
+                event(client.config.work_dir, session, dict(event_type='context_output_budget',
+                    policy='adaptive', purpose=purpose, input_tokens=count,
+                    requested_output_tokens=output_tokens, effective_output_tokens=available,
+                    minimum_output_tokens=floor, context_window=client.config.context_window,
+                    margin=client.config.context_margin, messages_unchanged=True))
+            return available
+    if available < output_tokens:
         raise ContextBudgetError(f'Input {count} + output {output_tokens} + margin '
             f'{client.config.context_margin} exceeds configured context {client.config.context_window}')
+    return output_tokens
 
 
 def softmax(values):
@@ -68,12 +90,20 @@ async def score(client, messages, candidates, session):
     context = [*messages, dict(role='user', content=SCORING_PROMPT)]
     endpoint = client._pick_endpoint(session)
     sdk = client._get_client(endpoint)
+    image_prefix = None
     for candidate in candidates:
         canonical = json.dumps(candidate['call'], ensure_ascii=True, sort_keys=True,
                                separators=(',', ':'), allow_nan=False)
         ids = (await post(client, '/tokenize', dict(model=client._model, prompt=canonical,
                                                  add_special_tokens=False)))['tokens']
         current = [*context, dict(role='assistant', content=canonical)]
+        if client.config.spatial_protocol == 'v3':
+            images = [part['image_url']['url'] for message in current if isinstance(message['content'], list)
+                      for part in message['content'] if part.get('type') == 'image_url']
+            hashes = [hashlib.sha256(uri.encode()).hexdigest() for uri in images]
+            if image_prefix is not None and hashes != image_prefix:
+                raise ScoringProtocolError('Ordered image prefix differs across candidates')
+            image_prefix = hashes
         extras = dict(continue_final_message=True, add_generation_prompt=False,
             prompt_logprobs=1, return_token_ids=True, detokenize=False,
             chat_template_kwargs={'enable_thinking': False})
@@ -105,4 +135,8 @@ async def score(client, messages, candidates, session):
         details.append(dict(candidate_id=candidate['candidate_id'], mean_logprob=mean,
             action_tokens=len(ids), token_logprobs=probabilities,
             context_tokens=start, context_token_sha256=hashlib.sha256(json.dumps(prefix).encode()).hexdigest()))
+    if image_prefix is not None:
+        digest = hashlib.sha256(json.dumps(image_prefix).encode()).hexdigest()
+        for detail in details:
+            detail.update(image_count=len(image_prefix), image_prefix_sha256=digest)
     return logits, details

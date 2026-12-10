@@ -12,6 +12,7 @@ import asyncio
 import base64
 import threading
 from collections import defaultdict
+from functools import wraps
 import io
 import json
 import logging
@@ -48,6 +49,23 @@ _UNHEALTHY_COOLDOWN_SEC = 60.0
 
 # Startup health check timeout per endpoint
 _HEALTH_CHECK_TIMEOUT_SEC = 3
+
+
+def request_deadline(setting):
+    """Bound tokenization, connection retries and completion together on v3."""
+    def decorate(method):
+        @wraps(method)
+        async def wrapped(self, *args, **kwargs):
+            if self.config.spatial_protocol != 'v3':
+                return await method(self, *args, **kwargs)
+            seconds = getattr(self.config, setting)
+            try:
+                async with asyncio.timeout(seconds):
+                    return await method(self, *args, **kwargs)
+            except TimeoutError as exc:
+                raise TimeoutError(f"{method.__name__} timed out within its {seconds}s request budget") from exc
+        return wrapped
+    return decorate
 
 
 def image_to_base64_url(img: Image.Image, max_size: int = 1024) -> str:
@@ -543,6 +561,7 @@ class LLMClient:
     # Main agent generation (TEXT-ONLY, no images)
     # ------------------------------------------------------------------
 
+    @request_deadline("llm_timeout_sec")
     async def generate(
         self,
         messages: List[Dict[str, Any]],
@@ -576,7 +595,9 @@ class LLMClient:
         if seed is not None:
             api_kwargs['seed'] = seed
         from spatial_agent.mac.scoring import check_budget
-        await check_budget(self, messages, params.max_tokens, api_kwargs.get('extra_body'))
+        api_kwargs['max_tokens'] = await check_budget(
+            self, messages, params.max_tokens, api_kwargs.get('extra_body'), allow_adapt=True,
+            session=usage_session_id, purpose=purpose)
 
         # Proactive re-discovery before picking endpoint
         await self._maybe_rediscover()
@@ -685,6 +706,7 @@ class LLMClient:
     # Isolated VLM session (for vlm.locate / vlm.ask_with_thinking)
     # ------------------------------------------------------------------
 
+    @request_deadline("vlm_query_timeout_sec")
     async def generate_vision_query(
         self,
         images: List[Image.Image],
@@ -723,7 +745,9 @@ class LLMClient:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": user_content})
         from spatial_agent.mac.scoring import check_budget
-        await check_budget(self, messages, params.max_tokens, api_kwargs.get('extra_body'))
+        api_kwargs['max_tokens'] = await check_budget(
+            self, messages, params.max_tokens, api_kwargs.get('extra_body'), allow_adapt=True,
+            session=usage_session_id, purpose='vision_query')
 
         # Proactive re-discovery before picking endpoint
         await self._maybe_rediscover()

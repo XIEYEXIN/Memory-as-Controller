@@ -1,10 +1,10 @@
-# MaC v2
+# 早期 MaC v3 · N/G
 
 [版本总览](https://github.com/XIEYEXIN/Memory-as-Controller) · [模型配置](protocol/model.json) · [运行配置](protocol/dataset.json)
 
 ## 流程
 
-逐次 T=1.5 提至多 6 次，收集 4 个不同合法动作。多候选分别算基础分，整池评 N/G；单候选直通。双轴成功时按 z + 2F 选择，否则按基础分。
+首项 T=0，补提 T=1.8，单候选也评。两轴独立重试，保留最近两轮已选工具短评。恢复比较低温首项与重提项的共同可用评分轴。
 
 初始规划器读题目、选项、工具说明与帧元数据；主 Agent 接收图片。只有选中的动作产生工具观察。工具名、参数、返回值和执行错误进入下一轮。
 
@@ -16,7 +16,7 @@
 python -m spatial_agent.entrypoints.run --dataset protocol/dataset.json --model protocol/model.json --work_dir results/local
 ```
 
-源码取自本机冻结快照 `videomme-long100-qwen36-35b-react`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
+源码取自本机冻结快照 `vsibench-u100-react`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
 
 ## 逐阶段提示词
 
@@ -1922,6 +1922,22 @@ def build_reflection_user_message(
 </details>
 
 <details>
+<summary>mac/notool.py · fresh_answer</summary>
+
+````python
+async def fresh_answer(client, config, frames, instruction, session):
+    if not frames:
+        raise ValueError("Fresh visual answer requires video frames")
+    content, meta = await client.generate_vision_query(
+        images=frames, question=instruction + "\n\nThink step-by-step, then place your final answer inside \\boxed{}.",
+        system_prompt=COT_FALLBACK_SYSTEM_PROMPT, role_params=config.general_params,
+        session_id=session, usage_session_id=session, return_metadata=True)
+    return _parse_boxed_answer(content) or content.strip(), meta
+````
+
+</details>
+
+<details>
 <summary>mac/scoring.py · SCORING_PROMPT</summary>
 
 ````text
@@ -1951,124 +1967,216 @@ def diversity_hint(calls):
 </details>
 
 <details>
-<summary>mac/evaluators.py · EVIDENCE_PROMPT</summary>
-
-````text
-你是独立的证据增益评估器，只判断候选工具调用能否新增有助于当前问题的证据。
-information 仅含已成功执行的调用及有效反馈。planner_content 是执行前的目的和计划，
-不是观察事实，不能覆盖工具反馈；候选尚未执行，不能把承诺的结果当成事实。
-不要判断参数是否合法或与历史是否冲突，那是另一个评估器的职责。
-主Agent还能直接看到初始关键帧及show图片，你只看到文字与访问范围；不能仅因工具文字
-历史为空就断言Agent没有视觉证据。若充分性取决于你未看到的图片，应给0而不是据此给-1。
-
-每个候选独立给整数分，允许同分：
-+1：补充明确缺失且相关的观察、必要的中间结果，或有价值的细化、复核、冲突消解。
- 0：新增价值确实不清楚，理由必须指出具体不确定在哪里。
--1：同一目标已有充分信息，明显重复、无关，或不产生实质信息。
-
-不要求一个调用独立解决整题。已知变化前而缺变化后，获取后者可得+1。
-同帧同问题已有明确回答，再问是-1；改问尚未知且相关的属性可得+1。
-取得/显示图像、mask或3D重建不等于已经理解其语义；准备必要输入也可有增益。
-坐标、距离、方向等问题应区分2D像素、归一化坐标、相机坐标与世界/3D坐标；
-按实际调用目标判断能补什么，不把任意几何结果都当作所需证据。
-稀疏采样未见目标不等于全片不存在；重复观察不能当作独立来源多数投票。
-工具返回success不代表每个子结果完整可靠；空、报错、截断反馈不能补成完整证据。
-信息不足时有针对性的复核可得+1，但为了更多调用或更多帧本身不加分。
-
-ReturnAnswer 的作用是结束：关键证据足够作答给+1；是否足够不明确给0；
-关键证据仍缺失或未实际提交答案给-1。支持数值、文字及选项答案，不能强制都选字母。
-不排序、不改调用、不调用工具、不预知结果。
-只返回JSON：{"evaluations":[{"candidate_id":"c1","reason":"一句具体理由","score":1}]}。
-每个输入candidate_id恰好出现一次；每项仅含candidate_id、reason、score。
-````
-
-</details>
-
-<details>
-<summary>mac/evaluators.py · CONSISTENCY_PROMPT</summary>
-
-````text
-你是独立的历史一致性评估器，只判断候选工具调用是否有明确执行错误或与实际历史冲突。
-history 仅含执行过的调用字段和系统/工具反馈，没有主模型的reasoning；候选尚未执行。
-不要判断证据增益或是否足够解题；重复但合法的调用应得+1。
-
-每个候选独立给整数分，允许同分：
--1：存在明确参数/执行错误，使用不存在的变量或输入，违反工具契约，或与可靠历史明确矛盾。
-+1：参数和前置条件成立，且没有已知事实证明错误或冲突。
- 0：某个必要执行条件确实未知，理由须点明；不能把明确错误给0。
-
-按上述顺序判断。未来观察尚未获得不属于执行条件未知。
-InputImages[i] 的 i 是采样帧列表下标；frame_index 是原视频帧号，秒数需按fps换算。
-结合metadata和工具契约核对输入、下标、区间、单位、结果类型及变量来源。
-只能引用真实存在的result_N，不能引用本轮未执行的其它候选结果或失败后被回滚的变量。
-一个调用的参数可含受限Python引用/切片以及原接口允许的单层结果方法调用；这不等于任意代码。
-不是所有结果都有同名属性；2D mask、3D重建、帧列表和普通数值的契约要分别核对。
-工具请求新观察本身不矛盾；重新检查可能有误的VLM回答也不构成冲突。
-success不等于全部子结果成功；要读实际空值、错误、警告、截断与回滚信息。
-生成finish_reason=length须结合实际调用是否完整判断，不能仅凭长度状态判执行不合法。
-
-ReturnAnswer：提交形式符合当前题型且有明确一致支持给+1；有效答案但支持未知给0；
-没有实际答案、题型/选项格式无效或与可靠反馈明确矛盾给-1。数值题和文字题不要求选项字母。
-不以重复、无增益、不能独立解题作为扣分理由。不排序、不改调用、不调用工具。
-只返回JSON：{"evaluations":[{"candidate_id":"c1","reason":"一句具体理由","score":1}]}。
-每个输入candidate_id恰好出现一次；每项仅含candidate_id、reason、score。
-````
-
-</details>
-
-<details>
-<summary>mac/evaluators.py · CONTRACT</summary>
-
-````text
-工具接口沿用SpatialClaw StructuredToolCall。候选为一个{"tool":name,"args":{...}}。
-工具模块为tools.Reconstruct、tools.SAM3、tools.Time、tools.Mask、tools.Geometry、tools.Graph、tools.Draw，
-以及vlm.locate、vlm.ask_with_thinking、show、ReturnAnswer；具体方法见相关原生说明。
-它会被翻译成Python并在持久内核执行；普通结果存入result_<step>，show仅显示图片，ReturnAnswer提交答案。
-参数字符串中的InputImages/result_N/Metadata等是受限Python引用；普通问题文本是字面字符串。
-show的图片参数名可用image、images或visual_input，支持原接口接受的单图及图像列表。
-metadata中的num_images是已采样帧数量，total_frames是原视频帧数，两者不可互换。
-评估输入是文本视图，图片内容不在其中；显示过图片不代表评估器已看到其内容。
-下列是原接口相关工具的说明，不是要求评估器执行Python：
-````
-
-</details>
-
-<details>
-<summary>mac/evaluators.py · requests</summary>
+<summary>mac/v3_controller.py · with_reviews</summary>
 
 ````python
-def requests(state, candidates, config, visual_access=None):
-    information, history = views(state.get('mac_history', []))
-    common = dict(question=state['instruction'], candidates=[
-        dict(candidate_id=c['candidate_id'], call=c['call']) for c in candidates],
-        metadata=metadata_view(state['input_metadata']))
-    if visual_access is not None:
-        common['initial_visual_access'] = visual_access
-    actual = [r['call'] for r in history]
-    candidate_calls = [c['call'] for c in candidates]
-    # Each evaluator sees only the tool contracts needed by its own view.
-    return dict(
-        evidence=dict(system=EVIDENCE_PROMPT+'\n\n'+tool_docs(candidate_calls+[r['call'] for r in information], config, state['input_metadata']),
-                      user={**common, 'information': information}),
-        consistency=dict(system=CONSISTENCY_PROMPT+'\n\n'+tool_docs(candidate_calls+actual, config, state['input_metadata']),
-                         user={**common, 'history': history,
-                               'available_variables': sorted(state.get('variable_registry', {}))}))
+def with_reviews(messages, reviews):
+    result = []
+    by_step = {r['step']:r for r in reviews[-2:]}
+    for i, message in enumerate(messages):
+        result.append(message)
+        if message['role'] != 'user' or not i or messages[i-1]['role'] != 'assistant':
+            continue
+        content = message['content']
+        text = content if isinstance(content,str) else next((p.get('text','') for p in content if p.get('type')=='text'),'')
+        match = re.match(r'=== Step (\d+) Execution Feedback ===',text)
+        review = by_step.get(int(match[1])) if match else None
+        if review is None:
+            continue
+        try:
+            actual, _ = parse_candidate(messages[i-1]['content'],review['step'])
+        except (ValueError,TypeError):
+            continue
+        if actual != review['call']:
+            continue
+        lines = ['以下是上述已选工具组执行前的评价，可能有误，不是新视频证据或工具返回。']
+        for label,axis in zip(('N','G'), AXES):
+            g=review['grades'][axis]
+            lines.append(f"{label}={g['score']}：{g['reason']}" if g else label+'=null：评价不可用')
+        result.append(dict(role='user',content='\n'.join(lines)))
+    return result
 ````
 
 </details>
 
 <details>
-<summary>mac/evaluators.py · schema</summary>
+<summary>mac/v3_controller.py · choose</summary>
 
 ````python
-def schema(ids):
-    return {'type': 'json_schema', 'json_schema': {'name': 'candidate_scores', 'strict': True,
-        'schema': {'type': 'object', 'properties': {'evaluations': {'type': 'array',
-        'minItems': len(ids), 'maxItems': len(ids), 'items': {'type': 'object',
-        'properties': {'candidate_id': {'type': 'string', 'enum': ids},
-                       'reason': {'type': 'string'}, 'score': {'type': 'integer', 'enum': [-1, 0, 1]}},
-        'required': ['candidate_id', 'reason', 'score'], 'additionalProperties': False}}},
-        'required': ['evaluations'], 'additionalProperties': False}}}
+async def choose(state, config, messages):
+    env=config['configurable']; cfg=env['agent_config']; client=env['llm_client']
+    session,step=state['session_id'],state['step_count']
+    validate_config(cfg)
+    context=with_reviews(messages,state.get('selected_reviews',[]))
+    seed=cfg.mac_seed+int(hashlib.sha256((session+str(step)).encode()).hexdigest()[:8],16)
+    def emit(kind,**data):
+        if env.get('logger'):
+            env['logger'].log_step(session,dict(event_type=kind,step_index=step,**data))
+    async def draw(prompt,temp,index,purpose):
+        return await client.generate(prompt,role_params=replace(cfg.main_params,temperature=temp),
+            session_id=session,usage_session_id=session,seed=seed+index,purpose=purpose,return_metadata=True)
+    access = dict(key_frame_list_indices=list(env.get('key_frame_list_indices') or []),
+                  original_frame_indices=list(env.get('key_frame_indices') or []),
+                  key_frame_video_indices=list(env.get('key_frame_video_idx') or []))
+    access.update(key_frame_count=len(env.get('key_frames',[])),reference_image_count=len(env.get('ref_images',[])))
+    async def grade(pool,phase):
+        return await evaluate(client,cfg,session,prepare(state,pool,cfg,access),[c['candidate_id'] for c in pool],emit,phase)
+    candidates=[]; checks=[]; anchor=None
+    for i in range(cfg.mac_max_samples):
+        calls=[c['call'] for c in candidates]
+        prompt=context if not i else [*context,dict(role='user',content=diversity_hint(calls))]
+        raw,_,meta=await draw(prompt,cfg.mac_temperature if i else 0,i,'native_candidate')
+        if i and raw.strip()==ABSTAIN and not meta.get('output_truncated'):
+            checks.append(dict(status='abstained'));break
+        try:
+            call=parsed(raw,meta,step,state['instruction'])
+        except ValueError as exc:
+            checks.append(dict(status='invalid',error=str(exc)[:400]));continue
+        if call in calls:
+            checks.append(dict(status='duplicate'));continue
+        candidate=dict(candidate_id=f'c{len(candidates)+1}',call=call,raw=raw)
+        candidates.append(candidate)
+        checks.append(dict(status='valid',candidate_id=candidate['candidate_id']))
+        if not i: anchor=candidate
+        if len(candidates)==cfg.mac_candidate_count:break
+    public=[{k:c[k] for k in ('candidate_id','call')} for c in candidates]
+    emit('mac_candidates',checks=checks,candidates=public,sample_count=len(checks))
+    logits=[0.0]*len(candidates); details=[]; grades={}; selected=0
+    if len(candidates)>1:
+        for attempt in (1,2):
+            try:
+                logits,details=await score(client,context,candidates,session);break
+            except ContextBudgetError:
+                raise
+            except Exception as exc:
+                emit('base_scoring_error',attempt=attempt,error=str(exc))
+                if attempt==2:raise ScoringProtocolError('Base scoring failed') from exc
+    if candidates:
+        grades=await grade(candidates,'normal')
+        values=[z+cfg.mac_beta*(aggregate(grades[c['candidate_id']]) or 0) for z,c in zip(logits,candidates)]
+        selected=max(range(len(values)),key=values.__getitem__)
+    trigger=recovery_trigger(candidates,grades,selected)
+    winner=candidates[selected] if candidates else None
+    latest=grades
+    if trigger:
+        packet=dict(trigger=trigger,candidates=public,grades=grades,validation=checks)
+        hint=('以下是本轮尚未执行的动作、可能有误的评价及解析错误。结合真实观察，重新给出一个原生四段 Markdown 回复，'
+              'Tool Call 段为单个 JSON 调用，可提交 ReturnAnswer。不得虚构观察。\n'+json.dumps(packet,ensure_ascii=False))
+        raw,_,meta=await draw([*context,dict(role='user',content=hint)],0,cfg.mac_max_samples,'recovery_candidate')
+        try:
+            repair=dict(candidate_id='R',call=parsed(raw,meta,step,state['instruction']),raw=raw)
+        except ValueError as exc:
+            emit('recovery_invalid',trigger=trigger,error=str(exc))
+            winner=anchor
+            if winner is None:
+                return '',None,str(exc)
+        else:
+            pool=([anchor] if anchor else [])+[repair]
+            latest=await grade(pool,'recovery')
+            winner,axes=compare(pool,latest)
+            emit('recovery_comparison',trigger=trigger,candidates=[{k:c[k] for k in ('candidate_id','call')} for c in pool],
+                 evaluations=latest,common_axes=axes,selected=winner['candidate_id'])
+    cid=winner['candidate_id']
+    emit('mac_decision',candidates=public,selected=cid,initial_selected=candidates[selected]['candidate_id'] if candidates else None,
+         base_logits=logits if details else None,scoring=details,base_argmax=candidates[max(range(len(logits)),key=logits.__getitem__)]['candidate_id'] if details else None,
+         controlled_probs=softmax(values) if candidates else [],evaluations=grades,recovery=trigger,selected_call=winner['call'])
+    review=dict(step=step,call=winner['call'],grades=latest[cid]) if winner['call']['tool']!='ReturnAnswer' else None
+    return winner['raw'],review,None
+````
+
+</details>
+
+<details>
+<summary>mac/v3_evaluators.py · N</summary>
+
+````text
+你是证据增益评估器N。只判断下一动作能补什么证据，或目前能否结束。
+information是实际成功调用及有效结果、实际查询与图像来源。主Agent看过初始关键帧和实际show附件，你只知道其范围。
+只用候选的实际调用；不预测结果，不判断可执行性，不把请求中暗含的推测当观察。逐项评分，允许同分。
+优先核对对象、时段、单位、否定关系和选项中最强的限定词，再看是否仍有足以改变答案的缺口。
+情况 | 工具动作N | 终答N
+仅知道主Agent有视觉访问，文字材料无法判断已有画面是否充分 | 有明确新目标+1，价值未知0 | 仅凭未见画面给0
+只有静帧与画面内文字，VLM关于听见、对白或心理的解读仍是推测 | 查关键可见条件+1 | 仅以推测证实强限定词-1
+问题指定某人、某天、开头/最后一段或事件序号，目前只定位了大致场景 | 核实身份、日期、顺序或边界+1 | 错配或已知缺少关键对应-1
+观察只证实同框、相邻或局部动作，选项另要求因果、关系、意图、程度或全片主题 | 查可区分条件或跨段线索+1 | 把弱观察升格为强结论-1
+问题涉及计数、先后或变化，手中只有采样出现次数、单侧状态或不同对象 | 查同一对象的边界、前后或计数单位+1 | 把帧数等同事件数、把首次采样当事件起点-1
+材料互相冲突、VLM仅作推测、报错/空/截断影响关键结论 | 针对歧义换来源、清晰帧或实际query复核+1 | 靠最新答案、同源重复或工具success强行解决-1
+否定题、不可听见的解说、画面文字 | 查可辨别选项的直接视觉线索+1 | 仅凭稀疏未见推断不存在、把图像推断当听到的解说-1
+证据具体覆盖关键关联且能区分选项 | 无新目标的同源重复-1；有具体疑点的细查+1 | 终答是提交已有充分证据，给+1；不以终答本身没有新观察扣分
+尚缺材料且剩余动作轮足以利用 | 显示相关帧、分割或重建等必要准备+1 | 有明确关键缺口-1
+最后一动作轮 | 无下一轮可用的观察或准备-1 | 按现有证据评分，单凭预算不给+1
+无明确缺口也无法判定重复 | 具体价值未知0，无关-1 | 足够与否不明0
+相关输出：show展示图片，评估器看不到像素；VLM按实际query和帧作答，可能出错。Time换算时间，SAM3给mask，重建提供几何，不能直接证实身份或语义。
+````
+
+</details>
+
+<details>
+<summary>mac/v3_evaluators.py · G</summary>
+
+````text
+你是历史一致性评估器G。只判断可执行性及与可靠历史能否确认矛盾。
+history是已选调用字段和实际成功/失败、变量、警告、空或截断反馈。主Agent有视觉输入，你只见文字。
+优先检查工具契约和明确错误，再检查可靠矛盾。证据是否足够与是否增加信息由另一轴判断。逐项评分，可同分。
+情况 | 工具动作G | 终答G
+实参/类型/名称错误、越界、使用未产生或回滚的变量 | -1 | 格式无效、没有实际答案-1
+合法调用，即使相同帧、重复问题、不是最终答案或历史曾说未见该物 | +1；合法地查找、验证猜测，不需要先证明要找的东西存在 | 有效且无可靠排除+1；无法确定答案不是排除该项
+某一具体执行前提未知 | 0，指出该前提 | 存在未解的对象、数值、时段归属冲突0
+可靠反馈按原题（含否定、序号、时间及限定词）明确排除结论 | 引用明确错误的前提-1；请求重新检验它+1 | -1
+工具调用标为成功，但输出不完整或仅作推测 | 按真实变量与状态判断 | 推测不构成可靠排除；冲突未解0，单纯缺支持不扣分
+契约：InputImages[i]按采样列表下标；frame_index是原视频帧号，秒需用fps。InputImages整体不是单图或普通图列表。
+vlm.ask_with_thinking/locate使用visual_input和question。受支持的列表、切片或单图按真实接口核查；show也支持这些已解析的图像。
+````
+
+</details>
+
+<details>
+<summary>mac/v3_evaluators.py · FORMAT</summary>
+
+````text
+各候选恰好一次，reason用中文1—2句、最多180字符，说明具体条件，不展开思考。reason所述条件必须对应本轴表中score，不把N的收益用于G。只输出紧凑JSON：
+{"evaluations":[{"candidate_id":"c1","reason":"具体理由","score":1}]}。score只能是-1、0、1。
+````
+
+</details>
+
+<details>
+<summary>mac/v3_evaluators.py · prepare</summary>
+
+````python
+def prepare(state, candidates, cfg, access):
+    history = [{k: r[k] for k in ('step', 'call', 'status', 'observation')} for r in state.get('mac_history', [])]
+    information = []
+    for record in history:
+        if record['status'] != 'success':
+            continue
+        obs = record['observation']
+        valid = [q for q in obs['queries'] if not q['output_empty'] and not q.get('error')
+                 and not str(q['answer']).startswith('[VLM Error]')]
+        if obs['queries'] and not valid:
+            continue
+        information.append({**record, 'observation': {**obs, 'queries': valid}})
+    options = dict(re.findall(r'^([A-Z])\. (.+)$',state['instruction'],re.M))
+    actions = []
+    for candidate in candidates:
+        action = {k:candidate[k] for k in ('candidate_id','call')}
+        if action['call']['tool'] == 'ReturnAnswer':
+            label = action['call'].get('args',{}).get('answer')
+            if isinstance(label,str) and label in options:
+                action['answer_text'] = options[label]
+        actions.append(action)
+    common = dict(question=state['instruction'], candidates=actions,
+                  metadata=metadata_view(state['input_metadata']), initial_visual_access=access)
+    calls=[c['call'] for c in candidates]+[r['call'] for r in history]
+    # Preserve native data-type/geometry contracts, but keep agent planning and
+    # cross-verification advice out of the legality-only judge.
+    module_calls=[c for c in calls if c.get('tool','').startswith('tools.')]
+    contract=evaluators.tool_docs(module_calls,cfg,state['input_metadata'])
+    contract += "\nReturnAnswer(answer)提交有效选项；无需额外工具前置。vlm.locate最多8张图，返回定位文字；vlm.ask_with_thinking最多64张图，返回文字。超出上限的输入会裁剪。"
+    return dict(evidence=dict(system=N+'\n'+FORMAT, user={**common,'information':information,
+                     'remaining_action_rounds':state['max_steps']-state['step_count']}),
+                consistency=dict(system=G+'\n'+FORMAT+'\n'+contract,
+                    user={**common, 'history':history,'available_variables':sorted(state.get('variable_registry',{}))}))
 ````
 
 </details>
