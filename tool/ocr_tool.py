@@ -83,6 +83,10 @@ class OCRTool(ModelBasedTool):
                     ]
                 }
             ]
+            image_processor = self.processor.image_processor
+            min_pixels = getattr(image_processor, "min_pixels", None)
+            if min_pixels is None:
+                min_pixels = image_processor.size["shortest_edge"]
             inputs = self.processor.apply_chat_template(
                 messages,
                 add_generation_prompt=True,
@@ -91,7 +95,7 @@ class OCRTool(ModelBasedTool):
                 return_tensors="pt",
                 images_kwargs={
                     "size": {
-                        "shortest_edge": self.processor.image_processor.min_pixels,
+                        "shortest_edge": min_pixels,
                         "longest_edge": MAX_PIXELS_OCR,
                     }
                 },

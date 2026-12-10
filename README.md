@@ -2,6 +2,21 @@
 
 [版本总览](https://github.com/XIEYEXIN/Memory-as-Controller) · [MuSEAgent 原始代码](https://github.com/DeepExperience/MuSEAgent/tree/ad1d6c7b209cd68f6336b884eb733856e836b173) · [论文](https://arxiv.org/html/2603.27813v1) · [冻结题单](https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval/tree/a105b7a11cdf80f18951cb0349441b2b257e2b47)
 
+## HR-Bench 固定百题实验
+
+研究问题是多候选和显式评审能否改善同一图像与工具条件下的作答。四组使用作者 HR-Bench evaluation 的全部 100 题、Qwen3.5-9B 和解码种子 42。主指标为百题准确率，同时统计相对 ReAct 的配对胜负、平均动作轮和 fresh 兜底率；未提交记录单列。固定 ID、题单哈希与假设见 [实验配置](protocol/hr100-seed42.json)。
+
+| 方法 | 工具 | S |
+|---|---:|---|
+| No-tool | 0，一次只看原图、题目与选项，T=0.1 | 无 |
+| ReAct | 11 个离线工具，T=0.1 | 无 |
+| MaC v3 | 同上，逐次提出 | 基础三档，无情境、无示例 |
+| MaC v4 | 同上，一次四项 | 同样的三档，另附 4 道 exploration 题，每道含题干、选项、正确字母及文本，与 evaluation 图像及题干分离 |
+
+基准部署通过 `--offline-tools` 移除 Serper 与 Wolfram 两项外部服务。11 项保留计算器、裁剪、缩放、标框、OCR、定位、区域深度、对象深度和三种 CLIP 相似度。实验使用空间项目现有 SAM3.1 的掩码取框，保留 MuSE 输入、阈值及输出契约。设置 `MUSE_LOCALIZER=spatial-sam3.1`，将修复版 SpatialClaw 放到 PYTHONPATH，启动其注册的 SAM 服务。设置 `PADDLE_OCR_VL_MODEL_PATH`、`DEPTH_ANYTHING_PATH` 和 `CLIP_PRETRAINED` 指向本地权重。OCR 需支持 PaddleOCR-VL 的 Transformers，CLIP 使用 open_clip 的 ViT-H-14-378-quickgelu 和 Apple DFN5B 权重。
+
+准备好数据与服务后运行 `scripts/run_hr100.sh`，脚本读取 `MUSE_DATA`、`MUSE_OUT`、`MODEL_URL`，可指定 `MUSE_PYTHON` 和 `CLIENT_PARSER`。运行前核验全部 ID 和图片，按 No-tool → ReAct → v3 → v4 顺序写入独立目录。单版本执行时相同参数也可传给 `python -m image_mac.run`。
+
 ## 推理流程
 
 问题、选项和原图 → MuSE 的图片 ID 与原始 system → 选择原生工具或提交答案 → MuSE 执行已选调用，工具返回文字、数值或带新 ID 的图片 → 下一轮 → 作者的答案提取与计分。保留原图缩放、工具接口和 20 次动作预算。图像 ReAct 原协议没有视频开头规划器。
@@ -569,16 +584,10 @@ Tool contract:
 <summary>S</summary>
 
 ````text
-Judge only this ReturnAnswer. Do the observations already support this specific option or value over its closest alternative? Check for evidence gaps first.
--1: A number, dimension or identity written in the candidate or query is presented as a tool result. A mask area in pixels, a reconstruction reference, a scale factor or a distance between supplied constants does not measure the target's physical extent.
--1: The question specifies an origin and facing direction, but only screen coordinates or a VLM quadrant label are available and the reference axis is still unresolved.
--1: An exact total is inferred from a local lower bound, sampled sightings or overlapping views without deduplication. Repeated estimates from one source have not resolved a material discrepancy.
--1: Queries share the same images or orientation assumption and agree without grounding the requested reference frame. Co-occurrence or absence in partial crops is used to establish causality, a global conclusion about the whole image.
--1: The answer relies on a success flag, empty result, incomplete preparation, or an unexecuted calculation; or it lists several quantities without identifying the requested one.
--1: A numeric question receives only a claim that measurement is impossible after one method failed. Running out of rounds adds no evidence.
-0: Text alone cannot settle sufficiency and the decisive information may be in images seen by the main agent. Do not infer absence from your lack of image access.
-+1: Actual observations distinguish the closest alternative. A grounded approximation with a plausible scale and matching units can suffice, as can reliable cross-view correspondence or counts with coverage and deduplication.
-Use recorded observations, queries and sources. Do not invent observations from outside knowledge.
+Judge whether the available observations are sufficient to return the submitted answer to this question.
++1: The available observations support the submitted answer.
+0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
+-1: The submitted answer lacks necessary support or conflicts with the observations.
 ````
 
 </details>
@@ -593,7 +602,7 @@ Judge whether the available observations are sufficient to return the submitted 
 -1: The submitted answer lacks necessary support or conflicts with the observations.
 Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence.
 
-{four other question-and-answer examples}
+{four exploration questions with choices and correct option letter and text}
 ````
 
 </details>

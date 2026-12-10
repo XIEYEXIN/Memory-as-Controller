@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import tempfile
 
@@ -20,6 +21,7 @@ from .wire import Wire,canonical,stable_seed
 
 ROOT=Path(__file__).resolve().parents[1]
 TOOLS=['ocr','solve_math_equation','web_search','localize_objects','zoom_in','calculator','crop','visualize_regions','estimate_region_depth','estimate_object_depth','get_image2images_similarity','get_image2texts_similarity','get_text2images_similarity']
+OFFLINE = [name for name in TOOLS if name not in ('solve_math_equation', 'web_search')]
 LOCAL=['crop','zoom_in','visualize_regions','calculator']
 
 def question(row):
@@ -38,7 +40,18 @@ def examples(root,bench,evaluation):
     for row in rows(root,bench,'exploration'):
         q=(row.get('question') or row['prompt']).strip()
         if q in used_questions or used_images.intersection(identities(row)):continue
-        selected.append(q+'\nCorrect answer: '+row['answer'])
+        choices = row['choices']
+        matches = [i for i, choice in enumerate(choices)
+                   if str(choice).strip().casefold() == str(row['answer']).strip().casefold()]
+        if len(matches) != 1:
+            continue
+        labels, _, options = make_options(choices)
+        stem = q
+        # Some official rows already embed the options. Render a single canonical list.
+        stem = re.split(r'\n\s*(?:\(A\)|A[.)])\s+', stem, maxsplit=1)[0].strip()
+        idx = matches[0]
+        selected.append(stem + '\n' + '\n'.join(options)
+                        + '\nCorrect answer: (' + labels[idx] + ') ' + str(choices[idx]))
         used_questions.add(q)
         used_images.update(identities(row))
         if len(selected)==4:return '\n\n'.join(selected)
@@ -60,6 +73,13 @@ class ImageAgent(MultimodalAgent):
         step=sum(m['role']=='tool' for m in history)
         self.turn+=1
         if step==0:self.original=messages[1]
+        if self.mode == 'notool':
+            reply, end = await self.wire.generation(
+                [dict(role='system', content=prompts.FRESH), self.original], 0.1,
+                stable_seed(self.decode_seed, self.sample, 'notool'), 10000, 'notool')
+            if end != 'stop' or not reply.get('content'):
+                raise ValueError(f'Incomplete no-tool reply: {end}')
+            return {'answer': reply['content'], 'tool_calls': []}
         if self.mode=='react':
             msg,end=await self.wire.generation(messages,0.7 if self.paper else 0.1,
                 stable_seed(self.decode_seed,self.sample,step,'react'),40000 if self.paper else 10000,'react',tools=tools)
@@ -104,15 +124,15 @@ async def run(args):
     ids=[str(r['idx']) for r in samples]
     if len(ids)!=len(set(ids)):raise ValueError('Duplicate IDs in evaluation')
     qa=examples(args.data,args.bench,samples) if args.mode=='v4' else ''
-    tools=LOCAL if args.local_tools else TOOLS
-    if not args.local_tools and not all(os.environ.get(k) for k in ('GOOGLE_SEARCH_API_KEY','WOLFRAM_ALPHA_API_KEYS')):
+    tools = [] if args.mode == 'notool' else (LOCAL if args.local_tools else OFFLINE if args.offline_tools else TOOLS)
+    if tools == TOOLS and not all(os.environ.get(k) for k in ('GOOGLE_SEARCH_API_KEY','WOLFRAM_ALPHA_API_KEYS')):
         raise ValueError('The 13-tool profile requires Serper and Wolfram Alpha keys')
     protocol=dict(upstream='ad1d6c7b209cd68f6336b884eb733856e836b173',data_revision=REVISION,
         dataset_sha256=hashlib.sha256((args.data/'data'/args.bench/'evaluation/dataset.jsonl').read_bytes()).hexdigest(),
         code_sha256=source_hash(),
         model=args.model,benchmark=args.bench,decode_seed=args.seed,profile='paper' if args.paper else 'aligned',
-        tools=tools,max_iterations=20,mode=args.mode,backend='jev' if args.jev_url else 'vlm',examples_sha256=hashlib.sha256(qa.encode()).hexdigest(),
-        parser='qwen3_coder_client' if args.client_parser else 'server',temperature={'react':0.7 if args.paper else 0.1,'v3':[0,1],'v4':0.5}[args.mode],budget=40000 if args.paper else 10000,thinking=False)
+        tools=tools,localization=os.getenv('MUSE_LOCALIZER','hf-sam3') if 'localize_objects' in tools else None,max_iterations=20,mode=args.mode,backend='jev' if args.jev_url else 'vlm',examples_sha256=hashlib.sha256(qa.encode()).hexdigest(),
+        parser='qwen3_coder_client' if args.client_parser else 'server',temperature={'notool':0.1,'react':0.7 if args.paper else 0.1,'v3':[0,1],'v4':0.5}[args.mode],budget=40000 if args.paper else 10000,thinking=False)
     if args.limit is not None:
         samples=samples[:args.limit]
     protocol['cohort']=[s['idx'] for s in samples]
@@ -162,7 +182,7 @@ async def run(args):
                             answer=last['content'];forced=True
                     prediction=extract_answer(answer)
                     record=dict(sample_id=sid,answer=prediction,score=evaluate_answer(prediction,row['answer'],row['type'],row['choices']),
-                                action_rounds=agent.turn,forced=forced,termination='fresh' if forced else ('answer' if result['success'] else 'limit'))
+                                action_rounds=0 if args.mode=='notool' else agent.turn,forced=forced,termination='fresh' if forced else ('answer' if result['success'] else 'limit'))
                     tmp=out/f'.sample-{sid}.tmp';tmp.write_text(json.dumps(record));tmp.replace(out/f'sample-{sid}.json')
                     print(f"{args.bench} {args.mode} {sid} committed",flush=True)
                 finally:
@@ -172,11 +192,14 @@ async def run(args):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bench',choices=SPLITS,required=True)
-    p.add_argument('--mode',choices=['react','v3','v4'],required=True)
+    p.add_argument('--mode',choices=['notool','react','v3','v4'],required=True)
     p.add_argument('--data',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--model',default='Qwen3.5-9B');p.add_argument('--url',default='http://127.0.0.1:8000/v1')
     p.add_argument('--seed',type=int,choices=(42,43,44),default=42)
-    p.add_argument('--limit',type=int);p.add_argument('--local-tools',action='store_true',help='Four-tool diagnostic only')
+    p.add_argument('--limit',type=int)
+    profiles=p.add_mutually_exclusive_group()
+    profiles.add_argument('--offline-tools', action='store_true',help='All eleven local tools; omit the two external services')
+    profiles.add_argument('--local-tools',action='store_true',help='Four-tool diagnostic only')
     p.add_argument('--client-parser',type=Path,help='Use matching local vLLM Qwen3-Coder parser on a server without auto tool parsing');p.add_argument('--jev-url');p.add_argument('--paper',action='store_true',help='Use original ReAct T=0.7 and 40000 output budget')
     a=p.parse_args()
     if a.jev_url and a.mode!='v4':p.error('VideoJEV requires v4')

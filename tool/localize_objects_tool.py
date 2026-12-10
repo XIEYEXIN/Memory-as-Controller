@@ -1,6 +1,7 @@
 """Tool for localizing objects in images with bounding boxes using SAM3."""
 
 from typing import Union, Dict, List
+import os
 import torch
 from PIL import Image
 from tool.base_tool import ModelBasedTool, register_tool
@@ -25,6 +26,17 @@ class LocalizeObjectsTool(ModelBasedTool):
     example = '{"image": "img_0", "objects": ["dog", "cat"]}'
 
     def load_model(self, device: str) -> None:
+        backend = os.environ.get('MUSE_LOCALIZER', 'hf-sam3')
+        if backend == 'spatial-sam3.1':
+            from spatial_agent.tools.base import GPUTool, _read_registry, _find_alive_server_connection
+            if _find_alive_server_connection(_read_registry(), 'SAM3') is None:
+                raise RuntimeError('No registered local SpatialClaw SAM3 service')
+            self.model = GPUTool('spatial_SAM3', gpu_tool_max_retries=1)
+            self.device = device
+            self.is_loaded = True
+            return
+        if backend != 'hf-sam3':
+            raise ValueError(f'Unknown MUSE_LOCALIZER: {backend}')
         from transformers import Sam3Processor, Sam3Model
         from tool.model_config import SAM3_MODEL_PATH
         self.processor = Sam3Processor.from_pretrained(SAM3_MODEL_PATH)
@@ -49,22 +61,37 @@ class LocalizeObjectsTool(ModelBasedTool):
             
             # Process each object separately with SAM3
             for obj_name in objects:
-                # Prepare inputs for SAM3
-                inputs = self.processor(images=image, text=obj_name, return_tensors="pt").to(self.device)
+                if os.environ.get('MUSE_LOCALIZER') == 'spatial-sam3.1':
+                    result = self.model._call_remote('detect', image_source=image, prompt=obj_name)
+                    result = getattr(result, 'result', result)
+                    # Derive xyxy bounds from returned masks in original-image pixels.
+                    import numpy as np
+                    boxes, scores = [], []
+                    for mask, confidence in zip(result.masks, result.scores):
+                        mask = np.asarray(mask).squeeze()
+                        if mask.shape != (H, W):
+                            raise ValueError('SAM3 mask size does not match input image')
+                        y, x = np.nonzero(mask)
+                        if len(x):
+                            boxes.append(np.array([x.min(), y.min(), x.max()+1, y.max()+1]))
+                            scores.append(np.asarray(confidence))
+                else:
+                    # Prepare inputs for SAM3
+                    inputs = self.processor(images=image, text=obj_name, return_tensors="pt").to(self.device)
                 
-                with torch.no_grad():
-                    outputs = self.model(**inputs)
+                    with torch.no_grad():
+                        outputs = self.model(**inputs)
                 
-                # Post-process to get instance segmentation results
-                results = self.processor.post_process_instance_segmentation(
-                    outputs,
-                    threshold=0.5,
-                    mask_threshold=0.5,
-                    target_sizes=inputs.get("original_sizes").tolist()
-                )[0]
+                    # Post-process to get instance segmentation results
+                    results = self.processor.post_process_instance_segmentation(
+                        outputs,
+                        threshold=0.5,
+                        mask_threshold=0.5,
+                        target_sizes=inputs.get("original_sizes").tolist()
+                    )[0]
                 
-                boxes = results["boxes"]
-                scores = results["scores"]
+                    boxes = results["boxes"]
+                    scores = results["scores"]
                 
                 # Filter by score > 0.50 and process results
                 for box, score in zip(boxes, scores):

@@ -11,17 +11,6 @@ G = """Check the tool interface, execution prerequisites, and exact repetition a
 0: A specific execution prerequisite cannot be verified. Name it.
 +1: The call is valid and has no exact match. Exploration, verification and preparation can all be valid. Ignore expected gain, claims about image content, and whether the call alone solves the task."""
 
-S = """Judge only this ReturnAnswer. Do the observations already support this specific option or value over its closest alternative? Check for evidence gaps first.
--1: A number, dimension or identity written in the candidate or query is presented as a tool result. A mask area in pixels, a reconstruction reference, a scale factor or a distance between supplied constants does not measure the target's physical extent.
--1: The question specifies an origin and facing direction, but only screen coordinates or a VLM quadrant label are available and the reference axis is still unresolved.
--1: An exact total is inferred from a local lower bound, sampled sightings or overlapping views without deduplication. Repeated estimates from one source have not resolved a material discrepancy.
--1: Queries share the same images or orientation assumption and agree without grounding the requested reference frame. Co-occurrence or absence in partial crops is used to establish causality, a global conclusion about the whole image.
--1: The answer relies on a success flag, empty result, incomplete preparation, or an unexecuted calculation; or it lists several quantities without identifying the requested one.
--1: A numeric question receives only a claim that measurement is impossible after one method failed. Running out of rounds adds no evidence.
-0: Text alone cannot settle sufficiency and the decisive information may be in images seen by the main agent. Do not infer absence from your lack of image access.
-+1: Actual observations distinguish the closest alternative. A grounded approximation with a plausible scale and matching units can suffice, as can reliable cross-view correspondence or counts with coverage and deduplication.
-Use recorded observations, queries and sources. Do not invent observations from outside knowledge."""
-
 V3_FORMAT = """For each ID return -1, 0, or +1 and one complete English sentence giving the decisive reason. Aim for 6-12 words; use at most 18 words and 140 characters. End with a period. Do not use line breaks, lists, or a chain of reasoning. Return only the required JSON."""
 
 FORMAT = (
@@ -70,10 +59,12 @@ FEEDBACK = {
     },
 }
 
-S_BASIC = """Judge whether the available observations are sufficient to return the submitted answer to this question.
+S = """Judge whether the available observations are sufficient to return the submitted answer to this question.
 +1: The available observations support the submitted answer.
 0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
--1: The submitted answer lacks necessary support or conflicts with the observations.
+-1: The submitted answer lacks necessary support or conflicts with the observations."""
+
+S_BASIC = S + """
 Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence."""
 
 ACTION = """Propose one next action for the current image question as a JSON object with exactly two fields: "tool" and "args". Use one registered tool name with its execution arguments, or ReturnAnswer with {"answer":"<option letter>"}. Image arguments use the available img_N IDs. For a single proposal output only the JSON object. When a list is requested, use the requested outer delimiters."""

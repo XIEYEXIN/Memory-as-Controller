@@ -39,3 +39,30 @@ class ImageDecisions(unittest.TestCase):
             native_action({'content':'Answer: C'}, {}, 'AB', 1)
         self.assertEqual(stable_seed(42, 'q', 1), stable_seed(42, 'q', 1))
         self.assertNotEqual(stable_seed(42, 'q', 1), stable_seed(43, 'q', 1))
+
+
+class SufficiencyPrompts(unittest.TestCase):
+    def test_v3_basic_and_v4_examples_in_actual_request(self):
+        import asyncio
+        import json
+        from unittest.mock import AsyncMock, Mock
+        from image_mac.controller import Selector
+        from image_mac import prompts
+
+        for version in ('v3', 'v4'):
+            row = {'score': 0}
+            if version == 'v3':
+                row['reason'] = 'Visual evidence remains uncertain.'
+            else:
+                row.update(evaluation='Visual evidence remains uncertain.', suggestion='Inspect the target.')
+            wire = Mock()
+            wire.generation = AsyncMock(return_value=({'content': json.dumps(row)}, 'stop'))
+            example = 'Other question?\n(A) Red\n(B) Blue\nCorrect answer: (B) Blue'
+            s = Selector(wire, version, 42, 'id', 'Current question?', 'AB', example)
+            asyncio.run(s.grade({'tool': ANSWER, 'args': {'answer': 'A'}}, {}, [], 0, 20, 'normal', 0))
+            system, user = wire.generation.call_args.args[0]
+            self.assertTrue(system['content'].startswith(prompts.S))
+            self.assertEqual('Correct answer:' in system['content'], version == 'v4')
+            self.assertNotIn('closest alternative', system['content'])
+            self.assertNotIn('Correct answer:', user['content'])
+            self.assertEqual(json.loads(user['content'])['question'], 'Current question?')
