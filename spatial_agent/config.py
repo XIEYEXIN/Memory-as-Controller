@@ -172,6 +172,9 @@ class SpatialAgentConfig:
     mac_temperature: float = 1.5
     mac_beta: float = 2.0
     spatial_protocol: str = "v2"
+    mac_v3_revision: str = "ngs"
+    mac_individual_tool_reviews: bool = False
+    mac_evaluator_candidates_last: bool = False
     mac_seed: int = 42
     evaluator_params: LLMRoleParams = field(default_factory=lambda: LLMRoleParams(
         max_tokens=2048, temperature=0.0, enable_thinking=False))

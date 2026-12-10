@@ -1,10 +1,10 @@
-# 早期 MaC v3 · N/G
+# MaC v3 · N/G/S
 
 [版本总览](https://github.com/XIEYEXIN/Memory-as-Controller) · [模型配置](protocol/model.json) · [运行配置](protocol/dataset.json)
 
 ## 流程
 
-首项 T=0，补提 T=1.8，单候选也评。两轴独立重试，保留最近两轮已选工具短评。恢复比较低温首项与重提项的共同可用评分轴。
+首项 T=0，后续 T=1，最多 6 次取 4 项。每个工具单独评 N/G，每个终答单独评 S。按 z + 2F 选择。全负、无合法候选等情况重提一次，按共同轴比较低温锚点与 R，同分取锚点。
 
 初始规划器读题目、选项、工具说明与帧元数据；主 Agent 接收图片。只有选中的动作产生工具观察。工具名、参数、返回值和执行错误进入下一轮。
 
@@ -16,7 +16,7 @@
 python -m spatial_agent.entrypoints.run --dataset protocol/dataset.json --model protocol/model.json --work_dir results/local
 ```
 
-源码取自本机冻结快照 `vsibench-u100-react`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
+源码取自本机冻结快照 `native`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
 
 ## 逐阶段提示词
 
@@ -1989,10 +1989,10 @@ def with_reviews(messages, reviews):
             continue
         if actual != review['call']:
             continue
-        lines = ['以下是上述已选工具组执行前的评价，可能有误，不是新视频证据或工具返回。']
+        lines = ['Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.']
         for label,axis in zip(('N','G'), AXES):
             g=review['grades'][axis]
-            lines.append(f"{label}={g['score']}：{g['reason']}" if g else label+'=null：评价不可用')
+            lines.append(f"{label}={g['score']}: {g['reason']}" if g else label+'=null: review unavailable')
         result.append(dict(role='user',content='\n'.join(lines)))
     return result
 ````
@@ -2008,6 +2008,10 @@ async def choose(state, config, messages):
     session,step=state['session_id'],state['step_count']
     validate_config(cfg)
     context=with_reviews(messages,state.get('selected_reviews',[]))
+    if ngs.enabled(cfg) and step < 8:
+        context = [*context, dict(role='user', content=(
+            f'Action round {step+1} of {state["max_steps"]}. During the first 8 rounds, prefer gathering discriminating evidence. '
+            'Use ReturnAnswer early if the available evidence already suffices.'))]
     seed=cfg.mac_seed+int(hashlib.sha256((session+str(step)).encode()).hexdigest()[:8],16)
     def emit(kind,**data):
         if env.get('logger'):
@@ -2020,6 +2024,8 @@ async def choose(state, config, messages):
                   key_frame_video_indices=list(env.get('key_frame_video_idx') or []))
     access.update(key_frame_count=len(env.get('key_frames',[])),reference_image_count=len(env.get('ref_images',[])))
     async def grade(pool,phase):
+        if ngs.enabled(cfg):
+            return await ngs.grade(client,cfg,session,state,pool,access,emit,phase)
         return await evaluate(client,cfg,session,prepare(state,pool,cfg,access),[c['candidate_id'] for c in pool],emit,phase)
     candidates=[]; checks=[]; anchor=None
     for i in range(cfg.mac_max_samples):
@@ -2060,8 +2066,8 @@ async def choose(state, config, messages):
     latest=grades
     if trigger:
         packet=dict(trigger=trigger,candidates=public,grades=grades,validation=checks)
-        hint=('以下是本轮尚未执行的动作、可能有误的评价及解析错误。结合真实观察，重新给出一个原生四段 Markdown 回复，'
-              'Tool Call 段为单个 JSON 调用，可提交 ReturnAnswer。不得虚构观察。\n'+json.dumps(packet,ensure_ascii=False))
+        hint=('Review the unexecuted proposals, fallible evaluations and validation errors below. Use actual observations and propose one native four-section Markdown response. '
+              'Put one JSON action in Tool Call. ReturnAnswer is allowed. Do not invent observations.\n'+json.dumps(packet,ensure_ascii=False))
         raw,_,meta=await draw([*context,dict(role='user',content=hint)],0,cfg.mac_max_samples,'recovery_candidate')
         try:
             repair=dict(candidate_id='R',call=parsed(raw,meta,step,state['instruction']),raw=raw)
@@ -2087,64 +2093,10 @@ async def choose(state, config, messages):
 </details>
 
 <details>
-<summary>mac/v3_evaluators.py · N</summary>
-
-````text
-你是证据增益评估器N。只判断下一动作能补什么证据，或目前能否结束。
-information是实际成功调用及有效结果、实际查询与图像来源。主Agent看过初始关键帧和实际show附件，你只知道其范围。
-只用候选的实际调用；不预测结果，不判断可执行性，不把请求中暗含的推测当观察。逐项评分，允许同分。
-优先核对对象、时段、单位、否定关系和选项中最强的限定词，再看是否仍有足以改变答案的缺口。
-情况 | 工具动作N | 终答N
-仅知道主Agent有视觉访问，文字材料无法判断已有画面是否充分 | 有明确新目标+1，价值未知0 | 仅凭未见画面给0
-只有静帧与画面内文字，VLM关于听见、对白或心理的解读仍是推测 | 查关键可见条件+1 | 仅以推测证实强限定词-1
-问题指定某人、某天、开头/最后一段或事件序号，目前只定位了大致场景 | 核实身份、日期、顺序或边界+1 | 错配或已知缺少关键对应-1
-观察只证实同框、相邻或局部动作，选项另要求因果、关系、意图、程度或全片主题 | 查可区分条件或跨段线索+1 | 把弱观察升格为强结论-1
-问题涉及计数、先后或变化，手中只有采样出现次数、单侧状态或不同对象 | 查同一对象的边界、前后或计数单位+1 | 把帧数等同事件数、把首次采样当事件起点-1
-材料互相冲突、VLM仅作推测、报错/空/截断影响关键结论 | 针对歧义换来源、清晰帧或实际query复核+1 | 靠最新答案、同源重复或工具success强行解决-1
-否定题、不可听见的解说、画面文字 | 查可辨别选项的直接视觉线索+1 | 仅凭稀疏未见推断不存在、把图像推断当听到的解说-1
-证据具体覆盖关键关联且能区分选项 | 无新目标的同源重复-1；有具体疑点的细查+1 | 终答是提交已有充分证据，给+1；不以终答本身没有新观察扣分
-尚缺材料且剩余动作轮足以利用 | 显示相关帧、分割或重建等必要准备+1 | 有明确关键缺口-1
-最后一动作轮 | 无下一轮可用的观察或准备-1 | 按现有证据评分，单凭预算不给+1
-无明确缺口也无法判定重复 | 具体价值未知0，无关-1 | 足够与否不明0
-相关输出：show展示图片，评估器看不到像素；VLM按实际query和帧作答，可能出错。Time换算时间，SAM3给mask，重建提供几何，不能直接证实身份或语义。
-````
-
-</details>
-
-<details>
-<summary>mac/v3_evaluators.py · G</summary>
-
-````text
-你是历史一致性评估器G。只判断可执行性及与可靠历史能否确认矛盾。
-history是已选调用字段和实际成功/失败、变量、警告、空或截断反馈。主Agent有视觉输入，你只见文字。
-优先检查工具契约和明确错误，再检查可靠矛盾。证据是否足够与是否增加信息由另一轴判断。逐项评分，可同分。
-情况 | 工具动作G | 终答G
-实参/类型/名称错误、越界、使用未产生或回滚的变量 | -1 | 格式无效、没有实际答案-1
-合法调用，即使相同帧、重复问题、不是最终答案或历史曾说未见该物 | +1；合法地查找、验证猜测，不需要先证明要找的东西存在 | 有效且无可靠排除+1；无法确定答案不是排除该项
-某一具体执行前提未知 | 0，指出该前提 | 存在未解的对象、数值、时段归属冲突0
-可靠反馈按原题（含否定、序号、时间及限定词）明确排除结论 | 引用明确错误的前提-1；请求重新检验它+1 | -1
-工具调用标为成功，但输出不完整或仅作推测 | 按真实变量与状态判断 | 推测不构成可靠排除；冲突未解0，单纯缺支持不扣分
-契约：InputImages[i]按采样列表下标；frame_index是原视频帧号，秒需用fps。InputImages整体不是单图或普通图列表。
-vlm.ask_with_thinking/locate使用visual_input和question。受支持的列表、切片或单图按真实接口核查；show也支持这些已解析的图像。
-````
-
-</details>
-
-<details>
-<summary>mac/v3_evaluators.py · FORMAT</summary>
-
-````text
-各候选恰好一次，reason用中文1—2句、最多180字符，说明具体条件，不展开思考。reason所述条件必须对应本轴表中score，不把N的收益用于G。只输出紧凑JSON：
-{"evaluations":[{"candidate_id":"c1","reason":"具体理由","score":1}]}。score只能是-1、0、1。
-````
-
-</details>
-
-<details>
-<summary>mac/v3_evaluators.py · prepare</summary>
+<summary>mac/v3_evaluators.py · input_views</summary>
 
 ````python
-def prepare(state, candidates, cfg, access):
+def input_views(state, candidates, access):
     history = [{k: r[k] for k in ('step', 'call', 'status', 'observation')} for r in state.get('mac_history', [])]
     information = []
     for record in history:
@@ -2167,16 +2119,157 @@ def prepare(state, candidates, cfg, access):
         actions.append(action)
     common = dict(question=state['instruction'], candidates=actions,
                   metadata=metadata_view(state['input_metadata']), initial_visual_access=access)
-    calls=[c['call'] for c in candidates]+[r['call'] for r in history]
-    # Preserve native data-type/geometry contracts, but keep agent planning and
-    # cross-verification advice out of the legality-only judge.
-    module_calls=[c for c in calls if c.get('tool','').startswith('tools.')]
-    contract=evaluators.tool_docs(module_calls,cfg,state['input_metadata'])
-    contract += "\nReturnAnswer(answer)提交有效选项；无需额外工具前置。vlm.locate最多8张图，返回定位文字；vlm.ask_with_thinking最多64张图，返回文字。超出上限的输入会裁剪。"
-    return dict(evidence=dict(system=N+'\n'+FORMAT, user={**common,'information':information,
-                     'remaining_action_rounds':state['max_steps']-state['step_count']}),
-                consistency=dict(system=G+'\n'+FORMAT+'\n'+contract,
-                    user={**common, 'history':history,'available_variables':sorted(state.get('variable_registry',{}))}))
+    return common, information, history
+````
+
+</details>
+
+<details>
+<summary>mac/ngs.py · N</summary>
+
+````text
+Score the expected evidence gain of this tool action. Use its actual arguments and the successful observations in information. The action has not run.
++1: It can supply a missing observation or necessary input that helps distinguish answers. Locating an object, obtaining its mask, establishing scale, or connecting views can each be a useful single step.
+0: An ordinary recheck, a rephrased question, or an unclear gain. Different frame indices within the same brief segment do not by themselves add evidence.
+-1: The target is already resolved and this repetition adds nothing relevant, the output is unrelated, or the final round cannot use the intermediate result.
+A new attribute on the same frame or a targeted check of an unreliable observation can earn +1. A query label, successful execution, or an object reference does not establish what the image shows. The main agent saw images; you see text and provenance.
+````
+
+</details>
+
+<details>
+<summary>mac/ngs.py · G</summary>
+
+````text
+Check the tool interface, execution prerequisites, and exact repetition against executed history. Apply the first applicable rule.
+-1: The tool is missing, a required argument is absent, an argument violates the type, dimensions or index bounds, or a variable is missing or rolled back. Name the field.
+-1: prior_identical_steps is nonempty. Cite a matching step. An empty list rules out an exact repeat. A different frame, query, variable expression, number, or frame order makes the calls distinct even with the same tool and target.
+0: A specific execution prerequisite cannot be verified. Name it.
++1: The call is valid and has no exact match. Exploration, verification and preparation can all be valid. Ignore expected gain, claims about video facts, and whether the call alone solves the task.
+````
+
+</details>
+
+<details>
+<summary>mac/ngs.py · S</summary>
+
+````text
+Judge only this ReturnAnswer. Do the observations already support this specific option or value over its closest alternative? Check for evidence gaps first.
+-1: A number, dimension or identity written in the candidate or query is presented as a tool result. A mask area in pixels, a reconstruction reference, a scale factor or a distance between supplied constants does not measure the target's physical extent.
+-1: The question specifies an origin and facing direction, but only screen coordinates or a VLM quadrant label are available and the reference axis is still unresolved.
+-1: An exact total is inferred from a local lower bound, sampled sightings or overlapping views without deduplication. Repeated estimates from one source have not resolved a material discrepancy.
+-1: Queries share the same images or orientation assumption and agree without grounding the requested reference frame. Co-occurrence or absence in sparse frames is used to establish causality, event order or absence throughout the video.
+-1: The answer relies on a success flag, empty result, incomplete preparation, or an unexecuted calculation; or it lists several quantities without identifying the requested one.
+-1: A numeric question receives only a claim that measurement is impossible after one method failed. Running out of rounds adds no evidence.
+0: Text alone cannot settle sufficiency and the decisive information may be in images seen by the main agent. Do not infer absence from your lack of image access.
++1: Actual observations distinguish the closest alternative. A grounded approximation with a plausible scale and matching units can suffice, as can reliable cross-view correspondence or counts with coverage and deduplication.
+Use recorded observations, queries and sources. Do not invent observations from outside knowledge.
+````
+
+</details>
+
+<details>
+<summary>mac/ngs.py · FORMAT</summary>
+
+````text
+For each ID return -1, 0, or +1 and one complete English sentence giving the decisive reason. Aim for 6-12 words; use at most 18 words and 140 characters. End with a period. Do not use line breaks, lists, or a chain of reasoning. Return only the required JSON.
+````
+
+</details>
+
+<details>
+<summary>mac/ngs.py · jobs</summary>
+
+````python
+def jobs(state, pool, cfg, access):
+    tools = [c for c in pool if c['call']['tool'] != 'ReturnAnswer']
+    answers = [c for c in pool if c['call']['tool'] == 'ReturnAnswer']
+    history = state.get('mac_history', [])
+    prior = {}
+    for record in history:
+        prior.setdefault(call_key(record['call']), []).append(record['step'])
+    tool_groups = [[c] for c in tools] if cfg.mac_individual_tool_reviews else [tools]
+    for group in tool_groups:
+        if not group:
+            continue
+        common,information,records = input_views(state,group,access)
+        yield 'evidence', N+'\n'+FORMAT, {**common, 'information':information,
+            'remaining_action_rounds':state['max_steps']-state['step_count']}
+        g = {**common, 'history':records, 'available_variables':sorted(state.get('variable_registry',{})),
+             'candidates':[{**a,'prior_identical_steps':prior.get(call_key(a['call']),[])} for a in common['candidates']]}
+        # Build the API reference only from this group's tools and real history.
+        calls = [c['call'] for c in group] + [r['call'] for r in history]
+        contract = evaluators.tool_docs([c for c in calls if c['tool'].startswith('tools.')], cfg, state['input_metadata'])
+        yield 'consistency', G+'\n'+FORMAT+'\n'+contract+(
+            '\nvlm.locate(visual_input, question) and vlm.ask_with_thinking(visual_input, question) '
+            'both require an image or image list and a question string. They return text. '
+            'The runtime clips excess images to 8 for locate and 64 for ask_with_thinking.'), g
+    for answer in answers:
+        common,information,_ = input_views(state,[answer],access)
+        yield 'sufficiency', S+'\n'+FORMAT, {**common,'information':information}
+````
+
+</details>
+
+<details>
+<summary>mac/ngs.py · grade</summary>
+
+````python
+async def grade(client,cfg,session,state,pool,access,emit,phase):
+    grades = {c['candidate_id']: {} for c in pool}
+    semaphore = asyncio.Semaphore(2)
+
+    async def review(axis,system,user):
+        ids = [c['candidate_id'] for c in user['candidates']]
+        for cid in ids:
+            grades[cid][axis] = None
+        schema = evaluators.schema(ids)
+        reason = schema['json_schema']['schema']['properties']['evaluations']['items']['properties']['reason']
+        reason.update(minLength=1, maxLength=REASON_LIMIT)
+        if cfg.mac_evaluator_candidates_last:
+            # Keep the shared observation prefix stable across candidates of this role.
+            user = user.copy()
+            user['candidates'] = user.pop('candidates')
+        messages = [dict(role='system',content=system),dict(role='user',content=json.dumps(user,ensure_ascii=False))]
+        async with semaphore:
+            for attempt in (1,2):
+                raw,_,meta = await client.generate(messages,role_params=cfg.evaluator_params,session_id=session,
+                    usage_session_id=session,response_format=schema,purpose=axis+'_evaluator',return_metadata=True)
+                try:
+                    if meta.get('output_truncated') or meta.get('output_empty'):
+                        raise ValueError('Empty or truncated evaluation')
+                    parsed = evaluators.parse_scores(raw,ids)
+                    for row in parsed.values():
+                        text=row['reason'].strip()
+                        if (len(text)>REASON_LIMIT or len(text.split())>18 or not text.endswith('.')
+                                or '\n' in text or '\r' in text
+                                or re.search(r'[。！？!?](?=.)|(?<!\d)\.\s+(?=\S)', text)):
+                            raise ValueError('Expected one short sentence')
+                except (ValueError,TypeError,KeyError) as exc:
+                    emit('evaluator_error',phase=phase,axis=axis,ids=ids,attempt=attempt,error=str(exc))
+                    continue
+                for cid in ids:
+                    grades[cid][axis] = parsed[cid]
+                break
+
+    await asyncio.gather(*(review(*job) for job in jobs(state,pool,cfg,access)))
+    return grades
+````
+
+</details>
+
+<details>
+<summary>mac/evaluators.py · schema</summary>
+
+````python
+def schema(ids):
+    return {'type': 'json_schema', 'json_schema': {'name': 'candidate_scores', 'strict': True,
+        'schema': {'type': 'object', 'properties': {'evaluations': {'type': 'array',
+        'minItems': len(ids), 'maxItems': len(ids), 'items': {'type': 'object',
+        'properties': {'candidate_id': {'type': 'string', 'enum': ids},
+                       'reason': {'type': 'string'}, 'score': {'type': 'integer', 'enum': [-1, 0, 1]}},
+        'required': ['candidate_id', 'reason', 'score'], 'additionalProperties': False}}},
+        'required': ['evaluations'], 'additionalProperties': False}}}
 ````
 
 </details>

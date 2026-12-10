@@ -1,72 +1,27 @@
 """Independent evidence-gain and execution-consistency evaluators."""
 import json
+import re
 from spatial_agent.mac.memory import views, metadata_view
 
 
-EVIDENCE_PROMPT = '''你是独立的证据增益评估器，只判断候选工具调用能否新增有助于当前问题的证据。
-information 仅含已成功执行的调用及有效反馈。planner_content 是执行前的目的和计划，
-不是观察事实，不能覆盖工具反馈；候选尚未执行，不能把承诺的结果当成事实。
-不要判断参数是否合法或与历史是否冲突，那是另一个评估器的职责。
-主Agent还能直接看到初始关键帧及show图片，你只看到文字与访问范围；不能仅因工具文字
-历史为空就断言Agent没有视觉证据。若充分性取决于你未看到的图片，应给0而不是据此给-1。
-
-每个候选独立给整数分，允许同分：
-+1：补充明确缺失且相关的观察、必要的中间结果，或有价值的细化、复核、冲突消解。
- 0：新增价值确实不清楚，理由必须指出具体不确定在哪里。
--1：同一目标已有充分信息，明显重复、无关，或不产生实质信息。
-
-不要求一个调用独立解决整题。已知变化前而缺变化后，获取后者可得+1。
-同帧同问题已有明确回答，再问是-1；改问尚未知且相关的属性可得+1。
-取得/显示图像、mask或3D重建不等于已经理解其语义；准备必要输入也可有增益。
-坐标、距离、方向等问题应区分2D像素、归一化坐标、相机坐标与世界/3D坐标；
-按实际调用目标判断能补什么，不把任意几何结果都当作所需证据。
-稀疏采样未见目标不等于全片不存在；重复观察不能当作独立来源多数投票。
-工具返回success不代表每个子结果完整可靠；空、报错、截断反馈不能补成完整证据。
-信息不足时有针对性的复核可得+1，但为了更多调用或更多帧本身不加分。
-
-ReturnAnswer 的作用是结束：关键证据足够作答给+1；是否足够不明确给0；
-关键证据仍缺失或未实际提交答案给-1。支持数值、文字及选项答案，不能强制都选字母。
-不排序、不改调用、不调用工具、不预知结果。
-只返回JSON：{"evaluations":[{"candidate_id":"c1","reason":"一句具体理由","score":1}]}。
-每个输入candidate_id恰好出现一次；每项仅含candidate_id、reason、score。'''
+EVIDENCE_PROMPT = """Judge only whether each proposed action can add evidence useful for the question. information contains successful calls and their effective results. planner_content records the purpose and plan before execution, not an observation. Never infer that a proposed call has succeeded.
+The main agent also sees initial frames and show attachments. If sufficiency depends on images you cannot inspect, score 0.
++1 for a specific missing observation, necessary intermediate input, refinement or targeted check. Score 0 if its gain is unclear; identify the uncertainty. Score -1 for an irrelevant action or repetition after enough information on the same target.
+One call need not solve the whole task. The same frame and query with a clear prior answer scores -1; a new relevant attribute can score +1. Images, masks and reconstruction are preparation, not semantic identification. Distinguish pixels, normalized coordinates, camera and world coordinates. Sparse non-detection does not prove absence. Repeated observations are not independent votes. Inspect errors, empty and truncated output despite a success flag. More frames alone do not justify +1.
+For ReturnAnswer give +1 for sufficient evidence, 0 if sufficiency is unclear, -1 for a known gap or absent answer. Accept numeric, textual and option answers as appropriate. Do not judge legality, rank, edit or execute candidates. Score each ID once; ties are allowed. Return only the specified JSON with candidate_id, score and one short English sentence as reason."""
 
 
-CONSISTENCY_PROMPT = '''你是独立的历史一致性评估器，只判断候选工具调用是否有明确执行错误或与实际历史冲突。
-history 仅含执行过的调用字段和系统/工具反馈，没有主模型的reasoning；候选尚未执行。
-不要判断证据增益或是否足够解题；重复但合法的调用应得+1。
-
-每个候选独立给整数分，允许同分：
--1：存在明确参数/执行错误，使用不存在的变量或输入，违反工具契约，或与可靠历史明确矛盾。
-+1：参数和前置条件成立，且没有已知事实证明错误或冲突。
- 0：某个必要执行条件确实未知，理由须点明；不能把明确错误给0。
-
-按上述顺序判断。未来观察尚未获得不属于执行条件未知。
-InputImages[i] 的 i 是采样帧列表下标；frame_index 是原视频帧号，秒数需按fps换算。
-结合metadata和工具契约核对输入、下标、区间、单位、结果类型及变量来源。
-只能引用真实存在的result_N，不能引用本轮未执行的其它候选结果或失败后被回滚的变量。
-一个调用的参数可含受限Python引用/切片以及原接口允许的单层结果方法调用；这不等于任意代码。
-不是所有结果都有同名属性；2D mask、3D重建、帧列表和普通数值的契约要分别核对。
-工具请求新观察本身不矛盾；重新检查可能有误的VLM回答也不构成冲突。
-success不等于全部子结果成功；要读实际空值、错误、警告、截断与回滚信息。
-生成finish_reason=length须结合实际调用是否完整判断，不能仅凭长度状态判执行不合法。
-
-ReturnAnswer：提交形式符合当前题型且有明确一致支持给+1；有效答案但支持未知给0；
-没有实际答案、题型/选项格式无效或与可靠反馈明确矛盾给-1。数值题和文字题不要求选项字母。
-不以重复、无增益、不能独立解题作为扣分理由。不排序、不改调用、不调用工具。
-只返回JSON：{"evaluations":[{"candidate_id":"c1","reason":"一句具体理由","score":1}]}。
-每个输入candidate_id恰好出现一次；每项仅含candidate_id、reason、score。'''
+CONSISTENCY_PROMPT = """Judge execution validity and confirmable conflicts with actual history. History contains executed calls and feedback, not planner reasoning. Candidates have not run. A legal repeat scores +1 even if it adds little evidence.
+-1 for a specific interface or argument error, an absent input, or a clear conflict with reliable history. +1 for valid arguments and established prerequisites without a known conflict. Score 0 only for a specific unknown prerequisite. A future observation is not a prerequisite.
+InputImages[i] indexes the sampled list; frame_index denotes the original frame. Use fps for seconds. Check bounds, units, variable origins and result types. Reject unexecuted or rolled-back variables. Restricted Python references, slices and supported single-level result methods are allowed. Verify the contracts of masks, reconstructions, frame lists and scalars separately. A successful wrapper can contain empty, failed, truncated or rolled-back results. For finish_reason=length inspect the actual completeness of the call.
+For ReturnAnswer give +1 for a valid answer with explicit consistent support, 0 for valid submission with uncertain support and -1 for an absent, malformed or clearly contradicted answer. Numeric and textual questions do not require letters. Do not judge gain, penalize exploration, rank, edit or execute candidates. Score each ID once; ties are allowed. Return only the specified JSON with candidate_id, score and one short English sentence as reason."""
 
 
-CONTRACT = '''工具接口沿用SpatialClaw StructuredToolCall。候选为一个{"tool":name,"args":{...}}。
-工具模块为tools.Reconstruct、tools.SAM3、tools.Time、tools.Mask、tools.Geometry、tools.Graph、tools.Draw，
-以及vlm.locate、vlm.ask_with_thinking、show、ReturnAnswer；具体方法见相关原生说明。
-它会被翻译成Python并在持久内核执行；普通结果存入result_<step>，show仅显示图片，ReturnAnswer提交答案。
-参数字符串中的InputImages/result_N/Metadata等是受限Python引用；普通问题文本是字面字符串。
-show的图片参数名可用image、images或visual_input，支持原接口接受的单图及图像列表。
-metadata中的num_images是已采样帧数量，total_frames是原视频帧数，两者不可互换。
-评估输入是文本视图，图片内容不在其中；显示过图片不代表评估器已看到其内容。
-下列是原接口相关工具的说明，不是要求评估器执行Python：
-'''
+CONTRACT = """SpatialClaw uses StructuredToolCall. Each candidate contains one {"tool": name, "args": {...}}.
+Modules include tools.Reconstruct, tools.SAM3, tools.Time, tools.Mask, tools.Geometry, tools.Graph and tools.Draw. Other actions include vlm.locate, vlm.ask_with_thinking, show and ReturnAnswer.
+Calls are translated to Python and run in a persistent kernel. Ordinary results are stored in result_<step>. show displays images. ReturnAnswer submits an answer. InputImages/result_N/Metadata in arguments are restricted Python references; ordinary question text is literal.
+show accepts image, images or visual_input with supported single images and image lists. num_images counts sampled frames; total_frames counts original frames. The evaluator sees text and image provenance, not the actual pixels. Relevant interface documentation follows:
+"""
 
 
 def tool_docs(calls, config, metadata):
@@ -129,6 +84,10 @@ def schema(ids):
         'required': ['evaluations'], 'additionalProperties': False}}}
 
 
+def english_reason(text):
+    return bool(re.search(r"[A-Za-z]", text)) and not any(ch.isalpha() and not ch.isascii() for ch in text)
+
+
 def parse_scores(content, ids):
     value = json.loads(content)
     if not isinstance(value, dict) or set(value) != {'evaluations'}:
@@ -139,8 +98,8 @@ def parse_scores(content, ids):
             raise ValueError('Unknown evaluator candidate or field')
         if row['candidate_id'] in scores or type(row['score']) is not int or row['score'] not in {-1, 0, 1}:
             raise ValueError('Repeated candidate or non-discrete evaluator score')
-        if not isinstance(row['reason'], str) or not row['reason'].strip():
-            raise ValueError('Evaluator must supply a specific reason')
+        if not isinstance(row['reason'], str) or not english_reason(row['reason']):
+            raise ValueError('Evaluator must supply a specific English reason')
         scores[row['candidate_id']] = row
     if set(scores) != set(ids):
         raise ValueError('Missing evaluator candidate')

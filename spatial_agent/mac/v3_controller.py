@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import replace
 
+from spatial_agent.mac import ngs
 from spatial_agent.mac.controller import ABSTAIN, diversity_hint, parse_candidate, validate_config
 from spatial_agent.mac.scoring import score, softmax, ScoringProtocolError, ContextBudgetError
 from spatial_agent.mac.v3_evaluators import AXES, aggregate, evaluate, prepare
@@ -28,10 +29,10 @@ def with_reviews(messages, reviews):
             continue
         if actual != review['call']:
             continue
-        lines = ['以下是上述已选工具组执行前的评价，可能有误，不是新视频证据或工具返回。']
+        lines = ['Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.']
         for label,axis in zip(('N','G'), AXES):
             g=review['grades'][axis]
-            lines.append(f"{label}={g['score']}：{g['reason']}" if g else label+'=null：评价不可用')
+            lines.append(f"{label}={g['score']}: {g['reason']}" if g else label+'=null: review unavailable')
         result.append(dict(role='user',content='\n'.join(lines)))
     return result
 
@@ -42,6 +43,8 @@ def recovery_trigger(candidates, grades, selected):
     def values(c):
         return {g['score'] for g in grades[c['candidate_id']].values() if g is not None}
     if all(all(g is not None and g['score']==-1 for g in row.values()) for row in grades.values()):
+        if any('sufficiency' in row for row in grades.values()):
+            return 'all_applicable_negative'
         return 'all_double_negative'
     if all(c['call']['tool']=='ReturnAnswer' and -1 in values(c) for c in candidates):
         return 'all_terminal_negative'
@@ -52,7 +55,7 @@ def recovery_trigger(candidates, grades, selected):
 
 
 def compare(pool, grades):
-    axes = [axis for axis in AXES if all(grades[c['candidate_id']][axis] is not None for c in pool)]
+    axes = [axis for axis in (*AXES,'sufficiency') if all(grades[c['candidate_id']].get(axis) is not None for c in pool)]
     return max(pool,key=lambda c:aggregate(grades[c['candidate_id']],axes) or 0), axes
 
 
@@ -77,6 +80,10 @@ async def choose(state, config, messages):
     session,step=state['session_id'],state['step_count']
     validate_config(cfg)
     context=with_reviews(messages,state.get('selected_reviews',[]))
+    if ngs.enabled(cfg) and step < 8:
+        context = [*context, dict(role='user', content=(
+            f'Action round {step+1} of {state["max_steps"]}. During the first 8 rounds, prefer gathering discriminating evidence. '
+            'Use ReturnAnswer early if the available evidence already suffices.'))]
     seed=cfg.mac_seed+int(hashlib.sha256((session+str(step)).encode()).hexdigest()[:8],16)
     def emit(kind,**data):
         if env.get('logger'):
@@ -89,6 +96,8 @@ async def choose(state, config, messages):
                   key_frame_video_indices=list(env.get('key_frame_video_idx') or []))
     access.update(key_frame_count=len(env.get('key_frames',[])),reference_image_count=len(env.get('ref_images',[])))
     async def grade(pool,phase):
+        if ngs.enabled(cfg):
+            return await ngs.grade(client,cfg,session,state,pool,access,emit,phase)
         return await evaluate(client,cfg,session,prepare(state,pool,cfg,access),[c['candidate_id'] for c in pool],emit,phase)
     candidates=[]; checks=[]; anchor=None
     for i in range(cfg.mac_max_samples):
@@ -129,8 +138,8 @@ async def choose(state, config, messages):
     latest=grades
     if trigger:
         packet=dict(trigger=trigger,candidates=public,grades=grades,validation=checks)
-        hint=('以下是本轮尚未执行的动作、可能有误的评价及解析错误。结合真实观察，重新给出一个原生四段 Markdown 回复，'
-              'Tool Call 段为单个 JSON 调用，可提交 ReturnAnswer。不得虚构观察。\n'+json.dumps(packet,ensure_ascii=False))
+        hint=('Review the unexecuted proposals, fallible evaluations and validation errors below. Use actual observations and propose one native four-section Markdown response. '
+              'Put one JSON action in Tool Call. ReturnAnswer is allowed. Do not invent observations.\n'+json.dumps(packet,ensure_ascii=False))
         raw,_,meta=await draw([*context,dict(role='user',content=hint)],0,cfg.mac_max_samples,'recovery_candidate')
         try:
             repair=dict(candidate_id='R',call=parsed(raw,meta,step,state['instruction']),raw=raw)

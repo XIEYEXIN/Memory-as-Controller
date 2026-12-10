@@ -31,5 +31,8 @@
   "context_output_policy": "adaptive",
   "context_min_output_tokens": 1024,
   "continue_on_context_exhaustion": true,
-  "mac_temperature": 1.8
+  "mac_temperature": 1.0,
+  "mac_v3_revision": "ngs",
+  "mac_individual_tool_reviews": true,
+  "mac_evaluator_candidates_last": true
 }
