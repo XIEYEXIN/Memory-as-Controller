@@ -1,0 +1,4 @@
+{
+  "benchmark": "vsibench_unbiased",
+  "executor_type": "react"
+}
