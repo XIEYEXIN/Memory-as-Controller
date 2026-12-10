@@ -18,6 +18,400 @@ python -m spatial_agent.entrypoints.run --dataset protocol/dataset.json --model 
 
 源码取自本机冻结快照 `qwen35-9b-vsi100-v4-jev-seed42`，逐个校验 manifest 的 Python 文件哈希。分支配置省略本机固定题号，模型地址可更换。
 
+## 实际评审消息
+
+以下使用同一合成状态，由本分支请求构造器组装。题目和选项为占位符。
+
+<details>
+<summary>evidence / system</summary>
+
+````text
+Score the expected evidence gain of this tool action. Use its actual arguments and the successful observations in information. The action has not run.
++1: It can supply a missing observation or necessary input that helps distinguish answers. Locating an object, obtaining its mask, establishing scale, or connecting views can each be a useful single step.
+0: An ordinary recheck, a rephrased question, or an unclear gain. Different frame indices within the same brief segment do not by themselves add evidence.
+-1: The target is already resolved and this repetition adds nothing relevant, the output is unrelated, or the final round cannot use the intermediate result.
+A new attribute on the same frame or a targeted check of an unreliable observation can earn +1. A query label, successful execution, or an object reference does not establish what the image shows. The main agent saw images; you see text and provenance.
+Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.
+````
+
+</details>
+
+<details>
+<summary>evidence / user</summary>
+
+````text
+{
+  "question": "{question}\nA. {option A}\nB. {option B}",
+  "metadata": {
+    "is_video": true,
+    "fps": 25,
+    "total_frames": 960,
+    "duration_sec": 38.4,
+    "num_images": 96,
+    "num_videos": 1
+  },
+  "initial_visual_access": {
+    "key_frame_count": 32,
+    "key_frame_list_indices": [
+      0,
+      3,
+      6,
+      9,
+      12,
+      15,
+      18,
+      21,
+      24,
+      27,
+      30,
+      33,
+      36,
+      39,
+      42,
+      45,
+      48,
+      51,
+      54,
+      57,
+      60,
+      63,
+      66,
+      69,
+      72,
+      75,
+      78,
+      81,
+      84,
+      87,
+      90,
+      93
+    ],
+    "original_frame_indices": [
+      0,
+      30,
+      60,
+      90,
+      120,
+      150,
+      180,
+      210,
+      240,
+      270,
+      300,
+      330,
+      360,
+      390,
+      420,
+      450,
+      480,
+      510,
+      540,
+      570,
+      600,
+      630,
+      660,
+      690,
+      720,
+      750,
+      780,
+      810,
+      840,
+      870,
+      900,
+      930
+    ],
+    "reference_image_count": 0
+  },
+  "information": [],
+  "remaining_action_rounds": 28,
+  "candidates": [
+    {
+      "candidate_id": "c1",
+      "call": {
+        "tool": "tools.Time.frame_to_seconds",
+        "args": {
+          "frame_index": 25
+        }
+      }
+    }
+  ]
+}
+````
+
+</details>
+
+<details>
+<summary>consistency / system</summary>
+
+````text
+Check the tool interface, execution prerequisites, and exact repetition against executed history. Apply the first applicable rule.
+-1: The tool is missing, a required argument is absent, an argument violates the type, dimensions or index bounds, or a variable is missing or rolled back. Name the field.
+-1: prior_identical_steps is nonempty. Cite a matching step. An empty list rules out an exact repeat. A different frame, query, variable expression, number, or frame order makes the calls distinct even with the same tool and target.
+0: A specific execution prerequisite cannot be verified. Name it.
++1: The call is valid and has no exact match. Exploration, verification and preparation can all be valid. Ignore expected gain, claims about video facts, and whether the call alone solves the task.
+SpatialClaw uses StructuredToolCall. Each candidate contains one {"tool": name, "args": {...}}.
+Modules include tools.Reconstruct, tools.SAM3, tools.Time, tools.Mask, tools.Geometry, tools.Graph and tools.Draw. Other actions include vlm.locate, vlm.ask_with_thinking, show and ReturnAnswer.
+Calls are translated to Python and run in a persistent kernel. Ordinary results are stored in result_<step>. show displays images. ReturnAnswer submits an answer. InputImages/result_N/Metadata in arguments are restricted Python references; ordinary question text is literal.
+show accepts image, images or visual_input with supported single images and image lists. num_images counts sampled frames; total_frames counts original frames. The evaluator sees text and image provenance, not the actual pixels. Relevant interface documentation follows:
+### tools.Time — Frame/Time Conversion (CPU)
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `frame_to_seconds` | `(frame_index)` | `float` | Convert frame index to seconds |
+| `seconds_to_frame` | `(seconds)` | `int` | Convert seconds to nearest frame (clamped) |
+| `frame_range_to_seconds` | `(start_frame, end_frame)` | `float` | Duration between two frames |
+| `get_frame_at_time` | `(seconds)` | `int` | Alias for `seconds_to_frame` |
+
+Uses the video's FPS and total frame count (auto-configured from Metadata). Only useful when `Metadata.is_video is True` and `Metadata.fps` is set.
+vlm.locate(visual_input, question) and vlm.ask_with_thinking(visual_input, question) both require an image or image list and a question string. They return text. The runtime clips excess images to 8 for locate and 64 for ask_with_thinking.
+Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.
+````
+
+</details>
+
+<details>
+<summary>consistency / user</summary>
+
+````text
+{
+  "question": "{question}\nA. {option A}\nB. {option B}",
+  "metadata": {
+    "is_video": true,
+    "fps": 25,
+    "total_frames": 960,
+    "duration_sec": 38.4,
+    "num_images": 96,
+    "num_videos": 1
+  },
+  "initial_visual_access": {
+    "key_frame_count": 32,
+    "key_frame_list_indices": [
+      0,
+      3,
+      6,
+      9,
+      12,
+      15,
+      18,
+      21,
+      24,
+      27,
+      30,
+      33,
+      36,
+      39,
+      42,
+      45,
+      48,
+      51,
+      54,
+      57,
+      60,
+      63,
+      66,
+      69,
+      72,
+      75,
+      78,
+      81,
+      84,
+      87,
+      90,
+      93
+    ],
+    "original_frame_indices": [
+      0,
+      30,
+      60,
+      90,
+      120,
+      150,
+      180,
+      210,
+      240,
+      270,
+      300,
+      330,
+      360,
+      390,
+      420,
+      450,
+      480,
+      510,
+      540,
+      570,
+      600,
+      630,
+      660,
+      690,
+      720,
+      750,
+      780,
+      810,
+      840,
+      870,
+      900,
+      930
+    ],
+    "reference_image_count": 0
+  },
+  "history": [],
+  "available_variables": [],
+  "candidates": [
+    {
+      "candidate_id": "c1",
+      "call": {
+        "tool": "tools.Time.frame_to_seconds",
+        "args": {
+          "frame_index": 25
+        }
+      },
+      "prior_identical_steps": []
+    }
+  ]
+}
+````
+
+</details>
+
+<details>
+<summary>sufficiency / system</summary>
+
+````text
+Judge whether the available evidence is sufficient to return the submitted answer to the current question.
++1: The available observations support the submitted answer.
+0: The information available to you leaves sufficiency uncertain. The main agent may have seen visual details unavailable to you.
+-1: The submitted answer lacks necessary support or conflicts with the available observations.
+Use the recorded observations, queries and sources for the current video.
+
+Reference questions and their correct answers from other videos in this benchmark. They illustrate how a correct answer fits its own question. Judge the current answer using its own video evidence.
+
+How many pillow(s) are in this room?
+Correct answer: 5
+
+Measuring from the closest point of each object, what is the distance between the table and the towel (in meters)?
+Correct answer: 1.1
+
+If I am standing by the bathtub and facing the washer, is the stool to the left or the right of the washer?
+A. right
+B. left
+Correct answer: B. left
+
+What will be the first-time appearance order of the following categories in the video: pillow, tv, lamp, trash bin?
+A. pillow, lamp, tv, trash bin
+B. pillow, tv, lamp, trash bin
+C. pillow, lamp, trash bin, tv
+D. lamp, trash bin, tv, pillow
+Correct answer: A. pillow, lamp, tv, trash bin
+Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.
+````
+
+</details>
+
+<details>
+<summary>sufficiency / user</summary>
+
+````text
+{
+  "question": "{question}\nA. {option A}\nB. {option B}",
+  "metadata": {
+    "is_video": true,
+    "fps": 25,
+    "total_frames": 960,
+    "duration_sec": 38.4,
+    "num_images": 96,
+    "num_videos": 1
+  },
+  "initial_visual_access": {
+    "key_frame_count": 32,
+    "key_frame_list_indices": [
+      0,
+      3,
+      6,
+      9,
+      12,
+      15,
+      18,
+      21,
+      24,
+      27,
+      30,
+      33,
+      36,
+      39,
+      42,
+      45,
+      48,
+      51,
+      54,
+      57,
+      60,
+      63,
+      66,
+      69,
+      72,
+      75,
+      78,
+      81,
+      84,
+      87,
+      90,
+      93
+    ],
+    "original_frame_indices": [
+      0,
+      30,
+      60,
+      90,
+      120,
+      150,
+      180,
+      210,
+      240,
+      270,
+      300,
+      330,
+      360,
+      390,
+      420,
+      450,
+      480,
+      510,
+      540,
+      570,
+      600,
+      630,
+      660,
+      690,
+      720,
+      750,
+      780,
+      810,
+      840,
+      870,
+      900,
+      930
+    ],
+    "reference_image_count": 0
+  },
+  "information": [],
+  "candidates": [
+    {
+      "candidate_id": "c2",
+      "call": {
+        "tool": "ReturnAnswer",
+        "args": {
+          "answer": "A"
+        }
+      },
+      "answer_text": "{option A}"
+    }
+  ]
+}
+````
+
+</details>
+
 ## 逐阶段提示词
 
 展开各项可读完整英文文字。题目、图片、变量和历史随题填入。工具目录随配置变化。最后一组列出额外条件分支的组装代码，保留动态字段和换行。
@@ -280,7 +674,7 @@ Illustrative pixel box only; use observed coordinates. Show the returned result_
 - **Visual grounding**: `{"tool": "show", "args": {"image": "InputImages[0]"}}` to see annotated frames and identify objects yourself.
 - **Intermediate results**: `{"tool": "show", "args": {"image": "result_0.render_bev(masks=result_1)"}}` (only when result_0 is an existing Reconstruction and result_1 is its aligned mask result) to inspect BEV, segmentation overlays, depth maps.
 - **Plots**: obtain a chart with `tools.Graph.plot`, then use a `show` JSON call on its existing result_<step>.
-- **show() budget: 250 total images** across the entire session. Remaining budget is reported as `[show() budget]` in feedback after each step that uses show().
+- **show() budget: 32 total images** across the entire session. Remaining budget is reported as `[show() budget]` in feedback after each step that uses show().
 - **NEVER pass large lists** like `show(InputImages[:30])`. Select only the most informative frames: `{"tool": "show", "args": {"images": ["InputImages[0]", "InputImages[15]", "InputImages[31]"]}}`.
 
 ## Visual Access — `show`, `vlm.locate`, `vlm.ask_with_thinking`
@@ -514,7 +908,7 @@ HIGH-priority items MUST be verified before submitting the final answer.
 ````text
 {
   "role": "user",
-  "content": "The full sampled input has 96 frames; the executing agent will see 32 initial key-frame images. You do not see those images.\nKey-frame numbers (#1, #2, ...) are display positions, starting at 1.\nInputImages[i] (or InputImages_N[i]) uses a zero-based position in the sampled input list.\nThe original video frame number is InputImages[i].frame_index; it may differ from i.\nUse the mapping beside each image. Do not use a key-frame number as a list index.\nPerFrameMask/Depth/Extrinsics objects use ORIGINAL frame numbers in obj[frame] and frame=.\nTheir raw batch arrays (e.g. camera_poses, masks) use LOCAL positions in the returned batch.\nTime.frame_to_seconds/seconds_to_frame converts ORIGINAL video frame numbers, not sampled-list positions.\nKey frame #1: InputImages[0]; original video frame 0\nKey frame #2: InputImages[3]; original video frame 30\nKey frame #3: InputImages[6]; original video frame 60\nKey frame #4: InputImages[9]; original video frame 90\nKey frame #5: InputImages[12]; original video frame 120\nKey frame #6: InputImages[15]; original video frame 150\nKey frame #7: InputImages[18]; original video frame 180\nKey frame #8: InputImages[21]; original video frame 210\nKey frame #9: InputImages[25]; original video frame 250\nKey frame #10: InputImages[28]; original video frame 280\nKey frame #11: InputImages[31]; original video frame 310\nKey frame #12: InputImages[34]; original video frame 340\nKey frame #13: InputImages[37]; original video frame 370\nKey frame #14: InputImages[40]; original video frame 400\nKey frame #15: InputImages[43]; original video frame 430\nKey frame #16: InputImages[46]; original video frame 460\nKey frame #17: InputImages[49]; original video frame 490\nKey frame #18: InputImages[52]; original video frame 520\nKey frame #19: InputImages[55]; original video frame 550\nKey frame #20: InputImages[58]; original video frame 580\nKey frame #21: InputImages[61]; original video frame 610\nKey frame #22: InputImages[64]; original video frame 640\nKey frame #23: InputImages[67]; original video frame 670\nKey frame #24: InputImages[70]; original video frame 700\nKey frame #25: InputImages[74]; original video frame 740\nKey frame #26: InputImages[77]; original video frame 770\nKey frame #27: InputImages[80]; original video frame 800\nKey frame #28: InputImages[83]; original video frame 830\nKey frame #29: InputImages[86]; original video frame 860\nKey frame #30: InputImages[89]; original video frame 890\nKey frame #31: InputImages[92]; original video frame 920\nKey frame #32: InputImages[95]; original video frame 950\n\nQuestion: DOCUMENTATION EXAMPLE ONLY: inspect the relevant video event."
+  "content": "The full sampled input has 96 frames; the executing agent will see 32 initial key-frame images. You do not see those images.\nKey-frame numbers (#1, #2, ...) are display positions, starting at 1.\nInputImages[i] (or InputImages_N[i]) uses a zero-based position in the sampled input list.\nThe original video frame number is InputImages[i].frame_index; it may differ from i.\nUse the mapping beside each image. Do not use a key-frame number as a list index.\nPerFrameMask/Depth/Extrinsics objects use ORIGINAL frame numbers in obj[frame] and frame=.\nTheir raw batch arrays (e.g. camera_poses, masks) use LOCAL positions in the returned batch.\nTime.frame_to_seconds/seconds_to_frame converts ORIGINAL video frame numbers, not sampled-list positions.\nKey frame #1: InputImages[0]; original video frame 0\nKey frame #2: InputImages[3]; original video frame 30\nKey frame #3: InputImages[6]; original video frame 60\nKey frame #4: InputImages[9]; original video frame 90\nKey frame #5: InputImages[12]; original video frame 120\nKey frame #6: InputImages[15]; original video frame 150\nKey frame #7: InputImages[18]; original video frame 180\nKey frame #8: InputImages[21]; original video frame 210\nKey frame #9: InputImages[24]; original video frame 240\nKey frame #10: InputImages[27]; original video frame 270\nKey frame #11: InputImages[30]; original video frame 300\nKey frame #12: InputImages[33]; original video frame 330\nKey frame #13: InputImages[36]; original video frame 360\nKey frame #14: InputImages[39]; original video frame 390\nKey frame #15: InputImages[42]; original video frame 420\nKey frame #16: InputImages[45]; original video frame 450\nKey frame #17: InputImages[48]; original video frame 480\nKey frame #18: InputImages[51]; original video frame 510\nKey frame #19: InputImages[54]; original video frame 540\nKey frame #20: InputImages[57]; original video frame 570\nKey frame #21: InputImages[60]; original video frame 600\nKey frame #22: InputImages[63]; original video frame 630\nKey frame #23: InputImages[66]; original video frame 660\nKey frame #24: InputImages[69]; original video frame 690\nKey frame #25: InputImages[72]; original video frame 720\nKey frame #26: InputImages[75]; original video frame 750\nKey frame #27: InputImages[78]; original video frame 780\nKey frame #28: InputImages[81]; original video frame 810\nKey frame #29: InputImages[84]; original video frame 840\nKey frame #30: InputImages[87]; original video frame 870\nKey frame #31: InputImages[90]; original video frame 900\nKey frame #32: InputImages[93]; original video frame 930\n\nQuestion: {question and options}"
 }
 ````
 
@@ -616,7 +1010,7 @@ Each tool is invoked as `{"tool": "<name>", "args": {...}}`. The result of each 
 
 ### tools.Reconstruct - 3D/4D Reconstruction (GPU)
 - `tools.Reconstruct.Reconstruct(frames)` → `Reconstruction`
-  - **Max 64 frames.** Raises error if exceeded. Subsample first.
+  - **Max 32 frames.** Raises error if exceeded. Subsample first.
   - Best quality with 8-32 frames; diminishing returns beyond that.
   - Frame indices are auto-extracted from `InputImages`. Pass `frame_indices=` only if using raw PIL images.
   - Output is gravity-aligned: +Y = up in world frame, ground plane at Y ≈ 0. First camera looks toward -Z.
@@ -2434,3 +2828,4 @@ def schema(ids):
 ````
 
 </details>
+
