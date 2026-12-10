@@ -1,7 +1,7 @@
 {
-  "benchmark": "vsibench_unbiased",
+  "benchmark": "videomme",
   "executor_type": "react",
-  "controller_mode": "react",
+  "controller_mode": "memory_controller",
   "structured_json_history": true,
   "max_steps": 30,
   "max_failures": 30,
@@ -27,9 +27,5 @@
   "compact_traces": true,
   "generate_report": false,
   "gpu_server": "auto",
-  "spatial_protocol": "v2",
-  "context_output_policy": "adaptive",
-  "context_min_output_tokens": 1024,
-  "continue_on_context_exhaustion": true,
-  "decode_seed": 42
+  "video_max_fps": 1
 }

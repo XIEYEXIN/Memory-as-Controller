@@ -35,15 +35,9 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
     # Preserve the text and multimodal parts of the live conversation.
     messages = _state_messages_to_openai(state["messages"])
 
-    review = None
-    invalid = None
     try:
         agent_config = cfg["agent_config"]
-        if agent_config.controller_mode == "memory_controller" and agent_config.spatial_protocol == "v3":
-            from spatial_agent.mac.v3_controller import choose
-            raw_text, review, invalid = await choose(state, config, messages)
-            reasoning = None
-        elif agent_config.controller_mode == "memory_controller":
+        if agent_config.controller_mode == "memory_controller":
             from spatial_agent.mac.controller import propose_and_select
             raw_text, reasoning = await propose_and_select(state, config, messages)
         else:
@@ -61,8 +55,6 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
             if logger:
                 logger.log_step(state['session_id'], dict(event_type='infrastructure_or_budget_error',
                     step_index=state['step_count'], error_type=type(exc).__name__, error=str(exc)))
-            raise
-        if agent_config.spatial_protocol == "v3":
             raise
         # LLM call failed entirely (timeout, connection error, API error)
         error_msg = f"LLM call failed: {type(exc).__name__}: {exc}"
@@ -92,8 +84,6 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
     # Validate structured response (code agent: markdown+code; react: markdown+JSON tool call)
     executor_type = getattr(agent_config, "executor_type", "code")
     try:
-        if invalid:
-            raise ValueError(invalid)
         if executor_type == "react":
             parsed = ReactResponseValidator.validate(raw_text, step=state["step_count"])
         else:
@@ -160,7 +150,6 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         })
 
     return {
-        **({"selected_reviews": [*state.get("selected_reviews", []), review][-2:]} if review else {}),
         "messages": [ai_msg],
         "current_llm_response": response_dict,
         "failure_count": 0,  # reset on success

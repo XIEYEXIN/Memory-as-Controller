@@ -91,18 +91,6 @@ async def worker(workflow, benchmark, sample, predictions, pred_file, semaphore,
             )
             answer_text = run_result.get("final_answer", {}).get("text", "")
         except Exception as exc:
-            from spatial_agent.mac.scoring import ContextBudgetError
-            if (isinstance(exc, ContextBudgetError) and
-                getattr(getattr(workflow, 'config', None), 'continue_on_context_exhaustion', False)):
-                # No prediction, score or invented answer. Preserve trace and let
-                # the batch proceed to independent samples using a fresh kernel reset.
-                async with lock:
-                    with open(os.path.join(workflow.config.work_dir, 'unscored.jsonl'), 'a') as handle:
-                        handle.write(json.dumps(dict(sample_id=str(sid),
-                            status='context_exhausted_unscored', error=str(exc))) + '\n')
-                workflow.llm_client.pop_session_usage(str(sid))
-                print(f'[Unscored] Sample {sid}: {exc}')
-                return
             import traceback
             print(f"[Error] Sample {sid}: {exc}")
             traceback.print_exc()
@@ -236,11 +224,7 @@ async def main():
                 shutil.rmtree(os.path.join(config.work_dir, entry), ignore_errors=True)
 
     from spatial_agent.workflow import SpatialAgentWorkflow
-    if config.controller_mode == "notool":
-        from spatial_agent.mac.notool import NoToolWorkflow
-        workflow = NoToolWorkflow(config)
-    else:
-        workflow = SpatialAgentWorkflow(config)
+    workflow = SpatialAgentWorkflow(config)
 
     semaphore = asyncio.Semaphore(config.concurrency)
     lock = asyncio.Lock()
@@ -249,13 +233,6 @@ async def main():
     if args.resume:
         for sid in completed_ids:
             predictions[sid] = ""  # placeholder
-
-    if args.resume:
-        terminal_path = os.path.join(config.work_dir, "unscored.jsonl")
-        if os.path.isfile(terminal_path):
-            with open(terminal_path) as terminal:
-                completed_ids.update(str(row["sample_id"]) for row in map(json.loads, terminal)
-                                     if row["status"] == "context_exhausted_unscored")
 
     tasks = []
     for sample in benchmark:
@@ -273,8 +250,7 @@ async def main():
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             await workflow.llm_client.close()
-            if hasattr(workflow, "_kernel_pool"):
-                await workflow._kernel_pool.shutdown_all()
+            await workflow._kernel_pool.shutdown_all()
             raise
     else:
         print("All samples already completed.")
@@ -289,28 +265,9 @@ async def main():
                 except Exception:
                     pass
 
-    if config.continue_on_context_exhaustion:
-        import copy
-        # Keep native scoring rules, but never score an interrupted sample as
-        # an empty answer. The original cohort remains frozen and visible.
-        completed = {str(sid) for sid in all_preds}
-        missing = [str(s.sample_id) for s in benchmark.data if str(s.sample_id) not in completed]
-        with open(os.path.join(config.work_dir, 'completion_status.json'), 'w') as handle:
-            json.dump(dict(complete=not missing, committed=len(completed),
-                           cohort_size=len(benchmark.data), unscored_sample_ids=missing), handle, indent=2)
-        submitted_benchmark = copy.copy(benchmark)
-        submitted_benchmark.data = [s for s in benchmark.data if str(s.sample_id) in completed]
-        if submitted_benchmark.data:
-            submitted_benchmark.evaluate(all_preds, output_dir=config.work_dir)
-        if missing:
-            print(f'INCOMPLETE: {len(missing)} unsubmitted samples remain unscored; see completion_status.json')
-    else:
-        benchmark.evaluate(all_preds, output_dir=config.work_dir)
+    results = benchmark.evaluate(all_preds, output_dir=config.work_dir)
 
-    if config.controller_mode == "notool":
-        await workflow.llm_client.close()
-    else:
-        workflow.shutdown()
+    workflow.shutdown()
 
     print(f"\nResults saved to: {config.work_dir}")
 

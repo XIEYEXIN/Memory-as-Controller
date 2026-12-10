@@ -189,7 +189,7 @@ class VLMModule:
             answer, output_meta = answer
         except Exception as exc:
             answer = f"[VLM Error] {exc}"
-            output_meta = {'error_type': type(exc).__name__, 'error': str(exc), 'finish_reason': None, 'output_truncated': False}
+            output_meta = {'error': str(exc), 'finish_reason': None, 'output_truncated': False}
 
         source_desc = (
             str(visual_input)

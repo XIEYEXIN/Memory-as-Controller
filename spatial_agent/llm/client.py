@@ -12,10 +12,8 @@ import asyncio
 import base64
 import threading
 from collections import defaultdict
-from functools import wraps
 import io
 import json
-import hashlib
 import logging
 import os
 import random
@@ -50,23 +48,6 @@ _UNHEALTHY_COOLDOWN_SEC = 60.0
 
 # Startup health check timeout per endpoint
 _HEALTH_CHECK_TIMEOUT_SEC = 3
-
-
-def request_deadline(setting):
-    """Bound tokenization, connection retries and completion together on v3."""
-    def decorate(method):
-        @wraps(method)
-        async def wrapped(self, *args, **kwargs):
-            if self.config.spatial_protocol != 'v3':
-                return await method(self, *args, **kwargs)
-            seconds = getattr(self.config, setting)
-            try:
-                async with asyncio.timeout(seconds):
-                    return await method(self, *args, **kwargs)
-            except TimeoutError as exc:
-                raise TimeoutError(f"{method.__name__} timed out within its {seconds}s request budget") from exc
-        return wrapped
-    return decorate
 
 
 def image_to_base64_url(img: Image.Image, max_size: int = 1024) -> str:
@@ -115,7 +96,6 @@ class LLMClient:
 
     def __init__(self, config: SpatialAgentConfig):
         self.config = config
-        self._decode_calls = defaultdict(int)
         self._model = config.llm_model
         self._endpoints: List[str] = []
         self._api_key = (
@@ -476,18 +456,6 @@ class LLMClient:
     # API kwargs builder
     # ------------------------------------------------------------------
 
-    def _request_seed(self, session, purpose, role):
-        if not session:
-            raise ValueError("Seeded decoding requires the benchmark sample ID")
-        # Role-local indices advance once per logical call, outside transport retries.
-        key = (str(session), purpose, role)
-        with self._usage_lock:
-            index = self._decode_calls[key]
-            self._decode_calls[key] += 1
-        fields = [self.config.decode_seed, self.config.benchmark, *key, index]
-        digest = hashlib.sha256(json.dumps(fields, separators=(',', ':')).encode()).digest()
-        return int.from_bytes(digest[:4], 'big')
-
     def _build_api_kwargs(self, params: LLMRoleParams) -> Dict[str, Any]:
         """Build kwargs for chat.completions.create from role params.
 
@@ -575,7 +543,6 @@ class LLMClient:
     # Main agent generation (TEXT-ONLY, no images)
     # ------------------------------------------------------------------
 
-    @request_deadline("llm_timeout_sec")
     async def generate(
         self,
         messages: List[Dict[str, Any]],
@@ -604,19 +571,12 @@ class LLMClient:
         """
         params = role_params or self.config.main_params
         api_kwargs = self._build_api_kwargs(params)
-        if params.temperature <= 0:
-            raise ValueError("Three-seed generation requires positive temperature")
-        if seed is None:
-            role = 'planning' if params is self.config.planning_params else purpose
-            seed = self._request_seed(usage_session_id, purpose, role)
         if response_format is not None:
             api_kwargs['response_format'] = response_format
         if seed is not None:
             api_kwargs['seed'] = seed
         from spatial_agent.mac.scoring import check_budget
-        api_kwargs['max_tokens'] = await check_budget(
-            self, messages, params.max_tokens, api_kwargs.get('extra_body'), allow_adapt=True,
-            session=usage_session_id, purpose=purpose)
+        await check_budget(self, messages, params.max_tokens, api_kwargs.get('extra_body'))
 
         # Proactive re-discovery before picking endpoint
         await self._maybe_rediscover()
@@ -725,7 +685,6 @@ class LLMClient:
     # Isolated VLM session (for vlm.locate / vlm.ask_with_thinking)
     # ------------------------------------------------------------------
 
-    @request_deadline("vlm_query_timeout_sec")
     async def generate_vision_query(
         self,
         images: List[Image.Image],
@@ -746,12 +705,6 @@ class LLMClient:
         params = role_params or self.config.vlm_params
         api_kwargs = self._build_api_kwargs(params)
 
-        if params.temperature <= 0:
-            raise ValueError("Three-seed vision decoding requires positive temperature")
-        # general_params is used for direct and fallback answers, tool VLMs use a separate stream.
-        role = 'answer' if params is self.config.general_params else 'tool'
-        api_kwargs['seed'] = self._request_seed(usage_session_id, 'vision_query', role)
-
         # Build multimodal message
         user_content: List[Dict[str, Any]] = []
         if image_labels is not None and len(image_labels)!=len(images):
@@ -770,9 +723,7 @@ class LLMClient:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": user_content})
         from spatial_agent.mac.scoring import check_budget
-        api_kwargs['max_tokens'] = await check_budget(
-            self, messages, params.max_tokens, api_kwargs.get('extra_body'), allow_adapt=True,
-            session=usage_session_id, purpose='vision_query')
+        await check_budget(self, messages, params.max_tokens, api_kwargs.get('extra_body'))
 
         # Proactive re-discovery before picking endpoint
         await self._maybe_rediscover()

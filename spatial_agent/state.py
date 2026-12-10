@@ -113,5 +113,4 @@ class AgentState(TypedDict):
     # fps, total_frames, is_video, duration_sec, num_images
 
     # Actual executed tool calls only; proposals never enter this memory.
-    selected_reviews: List[Dict[str, Any]]
     mac_history: List[Dict[str, Any]]
