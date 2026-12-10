@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.env
+*.env
+results/
+result-index/
+work_dir/
+logs/
+*.jsonl
+*.log
+*.gz
+*.safetensors
