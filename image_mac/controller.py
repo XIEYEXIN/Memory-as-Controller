@@ -9,13 +9,10 @@ import httpx
 import jsonschema
 
 from . import prompts as p
+from .policies import batch_schema, decision
 from .wire import canonical,stable_seed
 
 ANSWER='ReturnAnswer'
-V3_SCHEMA={'type':'json_schema','json_schema':{'name':'candidate_grade','strict':True,'schema':{
-    'type':'object','additionalProperties':False,'required':['score','reason'],'properties':{
-        'score':{'type':'integer','enum':[-1,0,1]},'reason':{'type':'string','maxLength':140}}}}}
-
 def parse_action(text,schemas,letters):
     text=text.strip()
     wrapped=re.fullmatch(r'<candidate>(.*?)</candidate>',text,re.S)
@@ -98,7 +95,7 @@ def trigger(calls,grades):
     return None
 
 class Selector:
-    def __init__(self,wire,version,seed,question_id,question,letters,examples,jev_url=None):
+    def __init__(self,wire,version,seed,question_id,question,letters,examples,jev_url=None, *, proposal="native", review="original", decision_policy="linear", option_text=None):
         self.wire=wire
         self.version=version
         self.seed=seed
@@ -107,14 +104,18 @@ class Selector:
         self.letters=letters
         self.examples=examples
         self.jev_url=jev_url
+        self.proposal=proposal
+        self.review=review
+        self.decision_policy=decision_policy
+        self.option_text=option_text or {}
         self.limit=asyncio.Semaphore(2)
 
     async def grade(self,call,schemas,history,step,remaining,phase,index):
-        detailed_review = self.version in ('v3-new', 'v4')
+        grounded = self.review == 'grounded'
         success=[r for r in history if r['success']]
         axes=['sufficiency'] if call['tool']==ANSWER else ['evidence','consistency']
         async def review(axis):
-            rubric={'evidence':p.N,'consistency':p.G,'sufficiency':p.S_BASIC if detailed_review else p.S}[axis]
+            rubric={'evidence':p.N,'consistency':p.G,'sufficiency':p.S if grounded else p.S_BASIC}[axis]
             state=dict(question=self.question,visual_access='Planner sees original and returned images. Evaluator sees text and image references.')
             if axis=='consistency':
                 used=call['args']['calls'] if call['tool']=='ToolGroup' else [call]
@@ -130,7 +131,15 @@ class Selector:
             else:
                 state['information']=success
             if axis=='evidence':state['remaining_action_rounds']=remaining
-            if axis=='sufficiency' and detailed_review:rubric+='\n\n'+self.examples
+            if grounded:
+                rubric += {'evidence':p.EVIDENCE_RULES, 'consistency':p.CONTRACT_RULES, 'sufficiency':p.ANSWER_RULES}[axis]
+                if axis == 'consistency':
+                    generated = [m[1] for h in history if (m := re.match(r'^Generated (img_\d+):', h['observation']))]
+                    state['known_image_ids'] = ['img_0', *generated]
+                if axis == 'sufficiency':
+                    state['submitted_option_text'] = self.option_text[call['args']['answer']]
+            elif axis == 'sufficiency':
+                rubric += '\n\n' + self.examples
             state['candidates']=[{'candidate_id':str(index),'call':call}]
             async with self.limit:
                 for attempt in range(2):
@@ -149,10 +158,10 @@ class Selector:
                                 raise ValueError('Invalid JEV distribution or identity')
                             score=labels[i];ev,adv=p.FEEDBACK[axis][score]
                             return axis,dict(score=score,evaluation=ev,suggestion=adv,probabilities=probs)
-                        schema=p.RESPONSE_FORMAT if detailed_review else V3_SCHEMA
-                        fmt=p.FORMAT if detailed_review else p.V3_FORMAT
+                        schema=p.RESPONSE_FORMAT
+                        fmt=p.REVIEW_STYLE if grounded else p.FORMAT
                         msg,finish=await self.wire.generation([dict(role='system',content=rubric+'\n'+fmt),dict(role='user',content=canonical(state))],
-                            0.1 if detailed_review else 0,stable_seed(self.seed,self.qid,step,phase,index,axis,attempt),4096,axis,schema=schema)
+                            0.1,stable_seed(self.seed,self.qid,step,phase,index,axis,attempt),4096,axis,schema=schema)
                         if finish!='stop':raise ValueError(f'Incomplete review: {finish}')
                         row=json.loads(msg['content'])
                         jsonschema.validate(row,schema['json_schema']['schema'])
@@ -167,23 +176,10 @@ class Selector:
 
     async def choose(self,history,context,tools,step,remaining):
         schemas={t['function']['name']:t['function'] for t in tools}
-        v4=self.version=='v4'
         instructions=p.ACTION+'\nRegistered functions:\n'+canonical(list(schemas.values()))
         if step<8:instructions+=f'\nAction round {step+1}. '+p.EARLY
         context=[*context,dict(role='user',content=instructions)]
-        calls=[];errors=[];anchor=None
-        def accept(raw):
-            try:
-                call=parse_action(raw,schemas,self.letters)
-            except (ValueError,TypeError,jsonschema.ValidationError) as exc:
-                errors.append(str(exc)[:250]);return None
-            if call in calls:
-                errors.append('duplicate');return None
-            calls.append(call);return call
-        async def draw(hint,temp,idx):
-            inp=context+[dict(role='user',content=hint)] if hint else context
-            m,end=await self.wire.generation(inp,temp,stable_seed(self.seed,self.qid,step,'proposal',idx),10000,'planner')
-            return (m.get('content') or '').strip(),end
+        calls=[];errors=[]
         native_context=context[:-1]
         if step<8:
             native_context=[*native_context,dict(role='user',content=f'Action round {step+1}. '+p.EARLY)]
@@ -192,51 +188,65 @@ class Selector:
             message,end=await self.wire.generation(inp,temp,stable_seed(self.seed,self.qid,step,'proposal',idx),10000,'native_planner',tools=tools)
             if end not in ('stop','tool_calls'):raise ValueError('Incomplete native proposal: '+end)
             return native_action(message,schemas,self.letters,remaining)
-        if v4:
-            raw,finish=await draw(p.LIST4,0.5,0)
-            blocks=re.findall(r'<candidate>((?:(?!</?candidate>).)*)</candidate>',raw,re.S)
-            for block in blocks[:4]:accept(block)
-            if len(blocks)<4:errors.append(f'Closed blocks: {len(blocks)}, finish: {finish}')
+        def keep(candidate):
+            if candidate in calls:
+                errors.append('duplicate')
+            else:
+                calls.append(candidate)
+
+        if self.proposal == 'batch':
+            fmt = batch_schema(schemas,self.letters,remaining)
+            msg,end = await self.wire.generation([*context,dict(role='user',content=p.BATCH)],0.5,
+                stable_seed(self.seed,self.qid,step,'proposal',0),10000,'batch_proposal',schema=fmt)
+            try:
+                if end != 'stop':
+                    raise ValueError('Incomplete batch: '+end)
+                batch = json.loads(msg['content'])
+                jsonschema.validate(batch,fmt['json_schema']['schema'])
+                for raw in batch['actions']:
+                    if raw['tool']=='ToolGroup':
+                        for member in raw['args']['calls']:
+                            parse_action(canonical(member),schemas,self.letters)
+                        keep(raw)
+                    else:
+                        keep(parse_action(canonical(raw),schemas,self.letters))
+            except (ValueError,TypeError,jsonschema.ValidationError) as exc:
+                errors.append(str(exc)[:250])
         else:
             for i in range(6):
+                hint = ''
+                if i:
+                    instruction = p.DIVERSITY if self.proposal == 'native' else p.ALTERNATIVES+' '+p.LANES[i-1]
+                    hint = instruction+'\n'+canonical(calls)
                 try:
-                    candidate=await native(p.DIVERSITY+'\n'+canonical(calls) if i else '',1. if i else 0.,i)
+                    candidate=await native(hint,1. if i else 0.,i)
                 except (ValueError,TypeError,jsonschema.ValidationError) as exc:
-                    errors.append(str(exc)[:250]);continue
+                    errors.append(str(exc)[:250])
+                    continue
                 if candidate is None:
-                    if i:break
-                    errors.append('No native action');continue
-                if candidate in calls:
-                    errors.append('duplicate');continue
-                calls.append(candidate)
-                if i==0:anchor=candidate
-                if len(calls)==4:break
+                    if self.proposal == 'native' and i:
+                        break
+                    errors.append('No alternative for this approach')
+                    continue
+                keep(candidate)
+                if len(calls)==4:
+                    break
         records=observations(history)
         async def grades_for(pool,phase):
             return await asyncio.gather(*(self.grade(c,schemas,records,step,remaining,phase,i) for i,c in enumerate(pool)))
         z=await self.wire.logits(context,calls) if len(calls)>1 else [0.]*len(calls)
         grades=await grades_for(calls,'normal')
-        combined=[b+(4*(value(g)+1)/2 if v4 else 2*value(g)) for b,g in zip(z,grades)]
-        initial=max(range(len(calls)),key=combined.__getitem__) if calls else None
+        combined,initial=decision(calls,z,grades,self.decision_policy)
         win,review=(calls[initial],grades[initial]) if calls else (None,None)
         reason=trigger(calls,grades)
         self.wire.emit('pool',calls=calls,checks=errors,base=z,grades=grades,combined=combined,initial=initial,recovery=reason)
         if reason:
             packet=dict(trigger=reason,candidates=calls,grades=grades,validation=errors)
             try:
-                repair=await native(p.NATIVE_RECOVER+'\n'+canonical(packet),0.5 if self.version in ('v3-new', 'v4') else 0.,6)
+                repair=await native(p.NATIVE_RECOVER+'\n'+canonical(packet),0.5,6)
                 if repair is None:raise ValueError('Empty recovery action')
-            except (ValueError,TypeError,jsonschema.ValidationError):
-                if self.version == 'v3-new' or anchor is None:raise ValueError('No valid recovery action')
-                win,review=anchor,grades[calls.index(anchor)]
-            else:
-                if self.version == 'v3-new':
-                    self.wire.emit('recovery', calls=[repair], selected=0, rescored=False)
-                    return repair, None
-                pool=[anchor,repair] if anchor and not v4 else [repair]
-                rg=await grades_for(pool,'recovery')
-                common=set.intersection(*[{a for a,g in row.items() if g is not None} for row in rg])
-                pos=max(range(len(pool)),key=lambda i:value(rg[i],common))
-                win,review=pool[pos],rg[pos]
-                self.wire.emit('recovery',calls=pool,grades=rg,common=sorted(common),selected=pos)
+            except (ValueError,TypeError,jsonschema.ValidationError) as exc:
+                raise ValueError('No valid recovery action') from exc
+            self.wire.emit('recovery', calls=[repair], selected=0, rescored=False)
+            return repair, None
         return win,review

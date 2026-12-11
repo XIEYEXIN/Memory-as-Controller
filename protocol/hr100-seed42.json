@@ -109,15 +109,13 @@
   "arms": [
     "notool",
     "react",
-    "v3",
-    "v4"
+    "v3-new",
+    "trial"
   ],
   "tools": "offline eleven; no external search or equation API",
-  "evaluator": "self VLM",
+  "evaluator": "self VLM or VideoJev-4B for trial",
   "metric": "accuracy on fixed 100, paired wins/losses versus ReAct, mean action rounds and fresh fallback rate; unfinished items separately",
   "hypothesis": "MaC improves evidence gathering or answer submission in high-resolution questions compared to single-action ReAct",
-  "v3_S": "basic",
-  "v4_S": "basic + four disjoint same-benchmark question, labeled options and correct letter/text",
   "localization": "spatial-sam3.1",
   "public_tool_weights": {
     "apple/DFN5B-CLIP-ViT-H-14-378": {
@@ -135,5 +133,6 @@
       "file": "model.safetensors",
       "sha256": "d557c9d8997ae57ed3b1b33bdf347be878cc335687f32ca105341c16973f8958"
     }
-  }
+  },
+  "development": "Eight distinct exploration images, seed 42, two of each answer position, excluding evaluation images/questions and four reference examples."
 }

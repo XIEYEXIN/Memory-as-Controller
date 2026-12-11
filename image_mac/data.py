@@ -80,3 +80,36 @@ def main():
         print(f'{bench}: {len(samples)} evaluation rows',flush=True)
 if __name__=='__main__':
     main()
+
+
+def development_rows(root, bench, evaluation, size=8):
+    """Select disjoint exploration images; reserve the four original rubric examples."""
+    import random
+    entries = metadata(root)
+    def keys(row):
+        return {entries[f'images/{bench}/images/{im}']['blobId'] for im in row['images']}
+    seen = set().union(*(keys(row) for row in evaluation))
+    questions = {row['question'].strip() for row in evaluation}
+    candidates = []
+    for row in rows(root, bench, 'exploration'):
+        stem = row['question'].strip()
+        choices = row['choices']
+        matches = [i for i, opt in enumerate(choices) if opt.strip().casefold() == row['answer'].strip().casefold()]
+        if stem in questions or keys(row) & seen or len(matches) != 1:
+            continue
+        questions.add(stem)
+        seen.update(keys(row))
+        candidates.append(row)
+    eligible = [r for r in candidates[4:] if len(r['choices']) == 4 and not r.get('prompt')]
+    rng = random.Random(42)
+    picked = rng.sample(eligible, size)
+    placements = list(range(4)) * (size // 4)
+    rng.shuffle(placements)
+    result = []
+    for row, position in zip(picked, placements):
+        choices = list(row['choices'])
+        correct = next(i for i, opt in enumerate(choices) if opt.strip().casefold() == row['answer'].strip().casefold())
+        # Rotate the entire list to retain cyclic order. Original evaluation is read verbatim.
+        offset = (correct - position) % 4
+        result.append(dict(row, choices=choices[offset:] + choices[:offset]))
+    return result

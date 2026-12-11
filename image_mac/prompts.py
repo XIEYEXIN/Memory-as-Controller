@@ -11,7 +11,6 @@ G = """Check whether this action can execute under its MuSE tool contract and wh
 0: A necessary input cannot be verified from the record. Identify what is uncertain.
 +1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis."""
 
-V3_FORMAT = """Return a JSON object with score (-1, 0, or +1) and reason for this one candidate. Give the decisive reason in one complete English sentence ending with a period. Aim for 6-12 words and use at most 18 words and 140 characters. Omit lists and line breaks."""
 
 FORMAT = (
     "Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. "
@@ -68,7 +67,6 @@ S_BASIC = S + """
 Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence."""
 
 ACTION = """Propose one next action for the current image question as a JSON object with exactly two fields: "tool" and "args". Use one registered tool name with its execution arguments, or ReturnAnswer with {"answer":"<option letter>"}. Image arguments use the available img_N IDs. For a single proposal output only the JSON object. When a list is requested, use the requested outer delimiters."""
-LIST4 = """Propose four distinct alternative actions for the SAME current image and history. None has run. Write each alternative as one JSON object with tool and args inside its own <candidate> and </candidate> block. Use only available image IDs and observations. If the evidence supports an answer, include it as {"tool":"ReturnAnswer","args":{"answer":"<option letter>"}} in a candidate block. The Answer: line is for the executed final reply. Output only complete candidate blocks."""
 DIVERSITY = """Propose one different useful next action. The following alternatives have not been executed. Return NO_ALTERNATIVE if there is no useful alternative."""
 EARLY = """During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format."""
 BASE = """Represent the next action as compact canonical JSON with sorted keys, using the original image tool name and execution arguments. For a final answer use ReturnAnswer and its answer argument. Omit explanation."""
@@ -76,3 +74,26 @@ REVIEW = """Pre-execution review of the selected tool action. It may be mistaken
 FRESH = """Answer the image question using the supplied original images. Follow the response format in the question."""
 
 NATIVE_RECOVER = """Review the unexecuted proposals, fallible evaluations and validation errors below. Give one original MuSE reply: issue a native tool call or submit your answer in the requested Answer: format. Use only actual observations."""
+
+EVIDENCE_RULES = """
++1: A returned box, text string or measured value would resolve a missing observation or provide the input for a specific follow-up.
+0: A guessed crop can explore an area, but its target is uncertain. Drawing a caller-supplied label can guide inspection without confirming the label.
+-1: The actual return type cannot answer the question or provide a useful intermediate. Depth does not read text or identify material. A tool that rejects the given coordinates cannot inspect that region."""
+CONTRACT_RULES = """
+-1: An executed match in prior_identical_steps is an exact repeat. Check the coordinate convention and required fields of this particular tool.
++1: A generated image listed in known_image_ids is a valid source. A normalized full-image rectangle is valid when the contract permits it.
+0: Identify a genuinely unresolved execution prerequisite. The contents of unseen pixels do not determine whether an image ID exists."""
+ANSWER_RULES = """
+-1: The returned count, text, relation or unit contradicts the submitted option text. Count distinct targets in the requested scope. A local lower bound cannot establish a global exact count.
+0: A crop reference, generic person box, empty detector return or caller-drawn label alone cannot verify a visual attribute. The planner also sees the original pixels.
++1: A matching observed string, count of distinct targets, or grounded relationship directly supports the submitted option in the requested scope."""
+REVIEW_STYLE = """Return score, evaluation, suggestion. Write one brief English sentence per text field, at most 18 words each. In evaluation name the decisive observation or missing prerequisite. In suggestion name one feasible check or submission step. Never describe the result of an unexecuted check."""
+LANES = (
+    "Find an executable check that could correct a mistaken target or reveal a missing observation.",
+    "Try a different source region, measurement, or reading operation that would resolve a different uncertainty.",
+    "Consider whether the original or returned image already supports a final answer. Submit only a defensible option; otherwise seek another observation.",
+    "Try an independent way to check the most consequential visual claim.",
+    "Use the feedback to propose a useful route still absent from the pool.",
+)
+ALTERNATIVES = """Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative."""
+BATCH = """Return a JSON object containing an actions array of up to four alternative next actions for this single image state. Put your best independent choice first. Each entry is one registered tool with its real arguments, a ToolGroup of native calls, or ReturnAnswer with a supported option letter. Seek genuinely different evidence sources or operations. Include a meaningful check when doubt remains and an answer when justified. Omit redundant actions and unsupported guesses. None has been executed."""

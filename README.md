@@ -1,37 +1,29 @@
-# MuSEAgent · 图像理解 ReAct 与 MaC
+# MuSEAgent · 图像问答 ReAct 与 MaC v3
 
-[版本总览](https://github.com/XIEYEXIN/Memory-as-Controller) · [MuSEAgent 原始代码](https://github.com/DeepExperience/MuSEAgent/tree/ad1d6c7b209cd68f6336b884eb733856e836b173) · [论文](https://arxiv.org/html/2603.27813v1) · [冻结题单](https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval/tree/a105b7a11cdf80f18951cb0349441b2b257e2b47)
+同一张原图、同一组工具、相同的解码种子。ReAct 每轮直接执行一个原生回复；MaC 在执行前比较若干候选。原生回复中并列发出的工具调用构成一个候选组。历史仅含真实执行结果和最近两组所选工具的执行前短评。
 
-## HR-Bench 固定百题实验
+## 基线与组件实验
 
-研究问题是多候选和显式评审能否改善同一图像与工具条件下的作答。四组使用作者 HR-Bench evaluation 的全部 100 题、Qwen3.5-9B 和解码种子 42。主指标为百题准确率，同时统计相对 ReAct 的配对胜负、平均动作轮和 fresh 兜底率；未提交记录单列。固定 ID、题单哈希与假设见 [实验配置](protocol/hr100-seed42.json)。
+| 入口 | 普通动作与恢复 |
+|---|---|
+| no-tool | 原图、题目与选项直接作答，T=0.1。 |
+| react | 原图、工具契约和已执行历史 → 原生工具组或终答，T=0.1。 |
+| v3-new | 原生 T=0 首项，T=1 逐次补提，最多六次、最多四项。工具分别评 N/G，终答单评 S；逐候选单独请求，S 含四组独立问答示例。按 z+2F 选取动作。 |
+| trial | 在同一个 v3 执行器上独立设置 proposal、decision、review 和评审后端。 |
 
-| 方法 | 工具 | S |
-|---|---:|---|
-| No-tool | 0，一次只看原图、题目与选项，T=0.1 | 无 |
-| ReAct | 11 个离线工具，T=0.1 | 无 |
-| MaC v3 | 同上，逐次提出 | 基础三档，无情境、无示例 |
-| MaC v4 | 同上，一次四项 | 同样的三档，另附 4 道 exploration 题，每道含题干、选项、正确字母及文本，与 evaluation 图像及题干分离 |
+开头八个工具步沿用取证偏好。z 是相同图文前缀下规范动作后缀的平均 token logprob。缺一轴时取其余有效轴，两轴均缺时取中性分。普通池为空或全部适用评估为负时，Planner 收到本轮未执行候选、评语、建议和解析错误，T=0.5 重提一个原生回复 R，合法即执行一次。图像附件及未选动作的假设返回不会进入评审。
 
-基准部署通过 `--offline-tools` 移除 Serper 与 Wolfram 两项外部服务。11 项保留计算器、裁剪、缩放、标框、OCR、定位、区域深度、对象深度和三种 CLIP 相似度。实验使用空间项目现有 SAM3.1 的掩码取框，保留 MuSE 输入、阈值及输出契约。设置 `MUSE_LOCALIZER=spatial-sam3.1`，将修复版 SpatialClaw 放到 PYTHONPATH，启动其注册的 SAM 服务。设置 `PADDLE_OCR_VL_MODEL_PATH`、`DEPTH_ANYTHING_PATH` 和 `CLIP_PRETRAINED` 指向本地权重。OCR 需支持 PaddleOCR-VL 的 Transformers，CLIP 使用 open_clip 的 ViT-H-14-378-quickgelu 和 Apple DFN5B 权重。
+| 组件 | 独立变量 |
+|---|---|
+| 候选 | native 沿用原生逐次采样。lanes 逐次分别检查目标、证据来源、终答机会与独立复核。batch 用 T=0.5 在一次 JSON-schema 约束回复中生成最多四项，支持工具组，完整对象通过工具契约后去重。 |
+| 决策 | linear 用 z+2F，工具 F 为 N/G 等权平均，终答 F=S。anchor 仅在纯终答池的首项与常规赢家取得相同有效 S 时采用首项。weighted 用 0.7N+0.3G。geometric 将有效分映到 0.5+0.4s 后取几何平均，再按同一映射还原。 |
+| 评审 | original 保留 v3 原文。grounded 补入工具返回类型、手工标签、源图身份、目标覆盖和选项对应的规则；G 加源图 ID，S 接收本题实际提交的选项文本，不附参考示例。Qwen 输出 score、evaluation、suggestion；VideoJev-4B 在相同文字输入上以训练好的选择头选择三档，服务回传完整概率，程序附固定英文反馈。 |
 
-准备好数据与服务后运行 `scripts/run_hr100.sh`，脚本读取 `MUSE_DATA`、`MUSE_OUT`、`MODEL_URL`，可指定 `MUSE_PYTHON` 和 `CLIENT_PARSER`。运行前核验全部 ID 和图片，按 No-tool → ReAct → v3 → v4 顺序写入独立目录。单版本执行时相同参数也可传给 `python -m image_mac.run`。
+## 固定实验
 
-## 推理流程
+HR-Bench evaluation 使用原始 100 题、原选项顺序、解码 seed 42、Qwen3.5-9B Instruct、20 步及 11 个本地工具。开发消融使用 exploration 中八张独立图片，排除正式题图、相同题干和四个参考示例，正确位置在开发集中均衡轮换。正式集按原顺序计分。控制器看不到金标。
 
-问题、选项和原图 → MuSE 的图片 ID 与原始 system → 选择原生工具或提交答案 → MuSE 执行已选调用，工具返回文字、数值或带新 ID 的图片 → 下一轮 → 作者的答案提取与计分。保留原图缩放、工具接口和 20 次动作预算。图像 ReAct 原协议没有视频开头规划器。
-
-| 版本 | 提案 | 评分与恢复 |
-|---|---|---|
-| ReAct | 每轮一次原生 function calling；同一回复可以包含多工具。直接回答沿用原生 Answer: 格式。 | 工具结果直接进入历史。预算耗尽按原版记录。 |
-| MaC v3 | 同一状态先 T=0 提一个原生回复，再以 T=1 补提，最多 6 次取 4 个不同动作。一个原生工具组作为一个候选。 | 工具按 N/G、答案按 S 单独评；按 z+2F 选一个。恢复以 T=0 重提 R，和合法首项按共同可用轴比较，同分取首项。 |
-| MaC v4 | T=0.5 在一条回复中输出最多四个可解析的候选块。前八轮偏好取证，证据充分时可提终答。 | 逐候选 N/G 或 S。S 附本基准 exploration 的四组其他图像问答。按 z+4(F+1)/2 选择。恢复只重提一次原生 R，合法即用，其评分用于反馈。支持 VLM 或文字输入的 VideoJEV 选项头。 |
-
-z 是同一图文上下文下规范动作 JSON 后缀 token 的平均 logprob。评估器只读问题、动作字段、实际工具观察和图片引用。N/S 读成功观察，G 读调用、成功失败及参数。缺失轴不参与平均，无可用轴时控制分为零（映射前）。最近两个已选动作的评价只在对应反馈之后附给 Planner。候选工具执行前评审。MaC 预算耗尽时用原图与问题做一次 fresh no-tool，并记录 forced。原生恢复没有生成合法动作时保留错误。
-
-### 新 v3（`--mode v3-new`）
-
-保留 v3 原生多次提案、前八步提示和普通选择公式 `z + 2F`。评审沿用 v4 的 N/G/S 请求与温度，S 使用 exploration 中与 evaluation 隔离的四组示例。正常选中的工具保留最近两组的评价与建议。恢复条件沿用原版，触发后以 T=0.5 重提一次，合法 R 直接采用，无复评或原候选比较。恢复失败单列，未评分的 R 不附评语。运行使用独立输出目录。本轮采用 Qwen 自评。
+先运行八个单因素配置，然后在相同开发题上闭环验证组合；按开发正确数、异常数、包含两类动作的轮次比例、工具种类与轮数依次排序。两组自评采用不同候选方式，第三组采用 GPU VideoJev；只将已在开发集真实运行的配置送入正式百题。八题用于筛选，正式成绩单独报告。
 
 ## 基准
 
@@ -42,7 +34,7 @@ z 是同一图文上下文下规范动作 JSON 后缀 token 的平均 logprob。
 | Zoom_Bench | 311 | 细小局部证据 |
 | MME_RealWorld_Lite | 960 | 真实高分辨率场景中的感知和推理 |
 
-优先级按上表。exploration 仅为 v4 S 提供格式示例，评测使用 evaluation 的全部原生题目。报告按作者表区分逐题准确率与任务聚合。近期图像工具工作也覆盖 V*、HR-Bench；可扩展的计数与空间任务包括 FSC-147、SparBench，后两项需要独立适配输入及计分。[FOVEA](https://arxiv.org/html/2605.01345v3) · [OpenVLHarness](https://openvlharness.github.io/)
+优先级按上表。exploration 用于独立开发筛选以及原版 S 的格式示例，评测使用 evaluation 的全部原生题目。报告按作者表区分逐题准确率与任务聚合。近期图像工具工作也覆盖 V*、HR-Bench；可扩展的计数与空间任务包括 FSC-147、SparBench，后两项需要独立适配输入及计分。[FOVEA](https://arxiv.org/html/2605.01345v3) · [OpenVLHarness](https://openvlharness.github.io/)
 
 ## 部署与复现
 
@@ -52,8 +44,7 @@ z 是同一图文上下文下规范动作 JSON 后缀 token 的平均 logprob。
 python -m image_mac.data /path/to/muse-data --bench VStar --images
 CUDA_VISIBLE_DEVICES=0 MODEL_PATH=/path/to/Qwen3.5-9B scripts/serve_image_model.sh
 python -m image_mac.run --mode react --bench VStar --seed 42 --data /path/to/muse-data --out results/Qwen3.5-9B/VStar/seed42/react
-python -m image_mac.run --mode v3 --bench VStar --seed 42 --data /path/to/muse-data --out results/Qwen3.5-9B/VStar/seed42/v3
-python -m image_mac.run --mode v4 --bench VStar --seed 42 --data /path/to/muse-data --out results/Qwen3.5-9B/VStar/seed42/v4
+python -m image_mac.run --mode v3-new --bench VStar --seed 42 --data /path/to/muse-data --out results/Qwen3.5-9B/VStar/seed42/v3-new
 ```
 
 - 原版作者入口为 `run_react.py`。本分支的 `--paper` 保留该入口 ReAct 的 T=0.7 和 40000 输出预算，并明确记录解码种子；严格对照 32B 还应配对应骨干。默认对齐部署采用 9B Instruct、ReAct T=0.1、主回复 10000、评审 4096、上下文 65536，禁用 thinking。服务启用 FlashAttention 与前缀缓存。
@@ -508,6 +499,13 @@ Do not include any text after the answer.
 
 </details>
 
+
+开发筛选与正式运行使用同一个命令。各服务由调用者提供，结果只写本地目录。
+
+```bash
+python scripts/muse_component_trials.py --work /path/to/local-screen --data /path/to/muse-data --full-root /path/to/local-hr100 --url http://127.0.0.1:18746/v1 --jev-url http://127.0.0.1:18747 --workers 2
+```
+
 <details>
 <summary>EARLY</summary>
 
@@ -522,7 +520,39 @@ During the first 8 action steps, prefer checking a visual detail that distinguis
 
 ````text
 Propose one different useful next action. The following alternatives have not been executed. Return NO_ALTERNATIVE if there is no useful alternative.
-{unexecuted calls}
+````
+
+</details>
+
+<details>
+<summary>ALTERNATIVES</summary>
+
+````text
+Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative.
+````
+
+</details>
+
+<details>
+<summary>LANES</summary>
+
+````text
+[
+  "Find an executable check that could correct a mistaken target or reveal a missing observation.",
+  "Try a different source region, measurement, or reading operation that would resolve a different uncertainty.",
+  "Consider whether the original or returned image already supports a final answer. Submit only a defensible option; otherwise seek another observation.",
+  "Try an independent way to check the most consequential visual claim.",
+  "Use the feedback to propose a useful route still absent from the pool."
+]
+````
+
+</details>
+
+<details>
+<summary>BATCH</summary>
+
+````text
+Return a JSON object containing an actions array of up to four alternative next actions for this single image state. Put your best independent choice first. Each entry is one registered tool with its real arguments, a ToolGroup of native calls, or ReturnAnswer with a supported option letter. Seek genuinely different evidence sources or operations. Include a meaningful check when doubt remains and an answer when justified. Omit redundant actions and unsupported guesses. None has been executed.
 ````
 
 </details>
@@ -532,17 +562,6 @@ Propose one different useful next action. The following alternatives have not be
 
 ````text
 Propose one next action for the current image question as a JSON object with exactly two fields: "tool" and "args". Use one registered tool name with its execution arguments, or ReturnAnswer with {"answer":"<option letter>"}. Image arguments use the available img_N IDs. For a single proposal output only the JSON object. When a list is requested, use the requested outer delimiters.
-Registered functions:
-{schemas}
-````
-
-</details>
-
-<details>
-<summary>LIST4</summary>
-
-````text
-Propose four distinct alternative actions for the SAME current image and history. None has run. Write each alternative as one JSON object with tool and args inside its own <candidate> and </candidate> block. Use only available image IDs and observations. If the evidence supports an answer, include it as {"tool":"ReturnAnswer","args":{"answer":"<option letter>"}} in a candidate block. The Answer: line is for the executed final reply. Output only complete candidate blocks.
 ````
 
 </details>
@@ -570,6 +589,17 @@ Distinguish tool inputs from observations. A label supplied to visualize_regions
 </details>
 
 <details>
+<summary>EVIDENCE_RULES</summary>
+
+````text
++1: A returned box, text string or measured value would resolve a missing observation or provide the input for a specific follow-up.
+0: A guessed crop can explore an area, but its target is uncertain. Drawing a caller-supplied label can guide inspection without confirming the label.
+-1: The actual return type cannot answer the question or provide a useful intermediate. Depth does not read text or identify material. A tool that rejects the given coordinates cannot inspect that region.
+````
+
+</details>
+
+<details>
 <summary>G</summary>
 
 ````text
@@ -578,8 +608,17 @@ Check whether this action can execute under its MuSE tool contract and whether i
 -1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
 0: A necessary input cannot be verified from the record. Identify what is uncertain.
 +1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
-Tool contract:
-{selected function schema(s)}
+````
+
+</details>
+
+<details>
+<summary>CONTRACT_RULES</summary>
+
+````text
+-1: An executed match in prior_identical_steps is an exact repeat. Check the coordinate convention and required fields of this particular tool.
++1: A generated image listed in known_image_ids is a valid source. A normalized full-image rectangle is valid when the contract permits it.
+0: Identify a genuinely unresolved execution prerequisite. The contents of unseen pixels do not determine whether an image ID exists.
 ````
 
 </details>
@@ -605,17 +644,17 @@ Judge whether the available observations are sufficient to return the submitted 
 0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
 -1: The submitted answer lacks necessary support or conflicts with the observations.
 Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence.
-
-{four exploration questions with choices and correct option letter and text}
 ````
 
 </details>
 
 <details>
-<summary>V3_FORMAT</summary>
+<summary>ANSWER_RULES</summary>
 
 ````text
-Return a JSON object with score (-1, 0, or +1) and reason for this one candidate. Give the decisive reason in one complete English sentence ending with a period. Aim for 6-12 words and use at most 18 words and 140 characters. Omit lists and line breaks.
+-1: The returned count, text, relation or unit contradicts the submitted option text. Count distinct targets in the requested scope. A local lower bound cannot establish a global exact count.
+0: A crop reference, generic person box, empty detector return or caller-drawn label alone cannot verify a visual attribute. The planner also sees the original pixels.
++1: A matching observed string, count of distinct targets, or grounded relationship directly supports the submitted option in the requested scope.
 ````
 
 </details>
@@ -625,6 +664,15 @@ Return a JSON object with score (-1, 0, or +1) and reason for this one candidate
 
 ````text
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.
+````
+
+</details>
+
+<details>
+<summary>REVIEW_STYLE</summary>
+
+````text
+Return score, evaluation, suggestion. Write one brief English sentence per text field, at most 18 words each. In evaluation name the decisive observation or missing prerequisite. In suggestion name one feasible check or submission step. Never describe the result of an unexecuted check.
 ````
 
 </details>
@@ -643,7 +691,6 @@ Pre-execution review of the selected tool action. It may be mistaken and supplie
 
 ````text
 Review the unexecuted proposals, fallible evaluations and validation errors below. Give one original MuSE reply: issue a native tool call or submit your answer in the requested Answer: format. Use only actual observations.
-{trigger, candidates, grades, validation}
 ````
 
 </details>
@@ -657,119 +704,41 @@ Answer the image question using the supplied original images. Follow the respons
 
 </details>
 
-
 <details>
-<summary>N/G/S · 每次发送的 user record 样式</summary>
+<summary>RESPONSE_FORMAT</summary>
 
 ````text
 {
-  "question": "{question, choices and output instruction}",
-  "visual_access": "Planner sees original and returned images. Evaluator sees text and image references.",
-  "candidates": [
-    {
-      "candidate_id": "{id}",
-      "call": {
-        "tool": "{name}",
-        "args": "{execution arguments}"
-      }
-    }
-  ]
-}
-````
-
-</details>
-
-<details>
-<summary>ReAct 工具 OCR 内部模型 · user</summary>
-
-````text
-OCR:
-````
-
-</details>
-
-<details>
-<summary>N/G/S · user 与后端输出</summary>
-
-````text
-{
-  "common": [
-    "question",
-    "visual_access",
-    "candidates"
-  ],
-  "N": [
-    "information",
-    "remaining_action_rounds"
-  ],
-  "G": [
-    "history",
-    "prior_identical_steps"
-  ],
-  "S": [
-    "information"
-  ],
-  "v3_schema": {
-    "type": "json_schema",
-    "json_schema": {
-      "name": "candidate_grade",
-      "strict": true,
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "score",
-          "reason"
-        ],
-        "properties": {
-          "score": {
-            "type": "integer",
-            "enum": [
-              -1,
-              0,
-              1
-            ]
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 140
-          }
-        }
-      }
-    }
-  },
-  "v4_schema": {
-    "type": "json_schema",
-    "json_schema": {
-      "name": "action_review",
-      "strict": true,
-      "schema": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "score",
-          "evaluation",
-          "suggestion"
-        ],
-        "properties": {
-          "score": {
-            "type": "integer",
-            "enum": [
-              -1,
-              0,
-              1
-            ]
-          },
-          "evaluation": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 140
-          },
-          "suggestion": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 140
-          }
+  "type": "json_schema",
+  "json_schema": {
+    "name": "action_review",
+    "strict": true,
+    "schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "score",
+        "evaluation",
+        "suggestion"
+      ],
+      "properties": {
+        "score": {
+          "type": "integer",
+          "enum": [
+            -1,
+            0,
+            1
+          ]
+        },
+        "evaluation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "suggestion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
         }
       }
     }
@@ -780,7 +749,7 @@ OCR:
 </details>
 
 <details>
-<summary>VideoJEV · 选项与固定反馈</summary>
+<summary>FEEDBACK</summary>
 
 ````text
 {
@@ -831,14 +800,4 @@ OCR:
 
 </details>
 
-<details>
-<summary>VideoJEV · 输入文本</summary>
-
-````text
-{axis rubric}
-Evaluator record:
-{JSON state}
-{native three-option template}
-````
-
-</details>
+评估器 user 消息包含 question、visual_access 及单个候选的 ID、调用和实参。N 另收 information 与 remaining_action_rounds；G 另收 history、prior_identical_steps，system 附真实签名；S 收 information。grounded 在上述字段之外传 G 的 known_image_ids 和 S 的 submitted_option_text。VideoJev 使用相同字段，在文字问题末尾附三档英语选项。
