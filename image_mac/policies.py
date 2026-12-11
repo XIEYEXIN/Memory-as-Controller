@@ -4,11 +4,16 @@ from statistics import mean
 
 PROPOSALS = ('native', 'lanes', 'batch')
 REVIEWS = ('original', 'grounded')
-DECISIONS = ('linear', 'anchor', 'weighted', 'geometric')
+DECISIONS = ('linear', 'anchor', 'weighted', 'geometric', 'typecenter')
 
 def decision(calls, base, grades, policy):
     if policy not in DECISIONS:
         raise ValueError(policy)
+    if policy == 'typecenter':
+        is_answer = [call['tool'] == 'ReturnAnswer' for call in calls]
+        if any(is_answer) and not all(is_answer):
+            peaks = {kind: max(z for z, flag in zip(base, is_answer) if flag == kind) for kind in (True, False)}
+            base = [z - peaks[kind] for z, kind in zip(base, is_answer)]
     scores = []
     for z, row in zip(base, grades):
         axes = {k: v['score'] for k, v in row.items() if v is not None}

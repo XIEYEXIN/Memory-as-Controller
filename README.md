@@ -19,6 +19,8 @@
 | 决策 | linear 用 z+2F，工具 F 为 N/G 等权平均，终答 F=S。anchor 仅在纯终答池的首项与常规赢家取得相同有效 S 时采用首项。weighted 用 0.7N+0.3G。geometric 将有效分映到 0.5+0.4s 后取几何平均，再按同一映射还原。 |
 | 评审 | original 保留 v3 原文。grounded 补入工具返回类型、手工标签、源图身份、目标覆盖和选项对应的规则；G 加源图 ID，S 接收本题实际提交的选项文本，不附参考示例。Qwen 输出 score、evaluation、suggestion；VideoJev-4B 在相同文字输入上以训练好的选择头选择三档，服务回传完整概率，程序附固定英文反馈。 |
 
+在工具与终答都入池的轮次，另测 typecenter。令每项基础分减去本类别内最大的基础分，再加同一评估项 2F。工具组和单工具同属工具类。纯工具池、纯终答池及恢复条件沿用 linear。这个对照检验规范工具字符串与规范终答字符串的基础分差距是否妨碍跨类型选择。
+
 ### 图像版 VisualJev 与 VideoJev
 
 VideoJev-4B 使用纯文字记录和自己的选项头。VisualJev 使用 Qwen3-VL-4B-Instruct 与 visual-jev-4b-answer-sft LoRA，仅替换终答 S。N/G 继续用原来的 Qwen 文字评审。为 S 增设相同缩略图的 Qwen 对照。三个条件固定 batch、linear 和 grounded：文字 Qwen S、图文 Qwen S、图文 VisualJev S。两组图文 S 接收相同的原始图像缩略图（最多 200704 像素）、题目选项、候选及已执行的文字记录；工具生成的图像不作附件。
