@@ -19,11 +19,21 @@
 | 决策 | linear 用 z+2F，工具 F 为 N/G 等权平均，终答 F=S。anchor 仅在纯终答池的首项与常规赢家取得相同有效 S 时采用首项。weighted 用 0.7N+0.3G。geometric 将有效分映到 0.5+0.4s 后取几何平均，再按同一映射还原。 |
 | 评审 | original 保留 v3 原文。grounded 补入工具返回类型、手工标签、源图身份、目标覆盖和选项对应的规则；G 加源图 ID，S 接收本题实际提交的选项文本，不附参考示例。Qwen 输出 score、evaluation、suggestion；VideoJev-4B 在相同文字输入上以训练好的选择头选择三档，服务回传完整概率，程序附固定英文反馈。 |
 
+### 图像版 VisualJev 与 VideoJev
+
+VideoJev-4B 使用纯文字记录和自己的选项头。VisualJev 使用 Qwen3-VL-4B-Instruct 与 visual-jev-4b-answer-sft LoRA，仅替换终答 S。N/G 继续用原来的 Qwen 文字评审。为 S 增设相同缩略图的 Qwen 对照。三个条件固定 batch、linear 和 grounded：文字 Qwen S、图文 Qwen S、图文 VisualJev S。两组图文 S 接收相同的原始图像缩略图（最多 200704 像素）、题目选项、候选及已执行的文字记录；工具生成的图像不作附件。
+
+VisualJev 服务使用作者提交 7d8abfa99f6dbf9caef97143fc19388f32002073 的 VDM.run_independent，在 Answer: 最后一个位置读取三个选项字母的 logits 并归一化。三项依次是 S=-1、0、+1 的英文描述。程序附对应的固定评语及建议。图文 S 都追加以下可见范围说明：
+
+```text
+The evaluator sees the supplied thumbnail of the original image, the question, and recorded text. The planner may also see higher-resolution detail or returned pixels unavailable in this thumbnail. Use visible detail when it distinguishes the submitted option. An unresolved detail merits 0.
+```
+
 ## 固定实验
 
 HR-Bench evaluation 使用原始 100 题、原选项顺序、解码 seed 42、Qwen3.5-9B Instruct、20 步及 11 个本地工具。开发消融使用 exploration 中八张独立图片，排除正式题图、相同题干和四个参考示例，正确位置在开发集中均衡轮换。正式集按原顺序计分。控制器看不到金标。
 
-先运行八个单因素配置，然后在相同开发题上闭环验证组合；按开发正确数、异常数、包含两类动作的轮次比例、工具种类与轮数依次排序。两组自评采用不同候选方式，第三组采用 GPU VideoJev；只将已在开发集真实运行的配置送入正式百题。八题用于筛选，正式成绩单独报告。
+先运行八个单因素配置及组合，再用 scripts/muse_visual_screen.py 增补有无图像、VisualJev 后端的配对控制。扩展筛选按开发正确数、错误结束数、平均动作轮、工具与终答同池比例和每轮候选数排序；独立公式若在冻结普通轮未改变过选择，单独使用该公式的组排除。两组 Qwen 自评覆盖不同候选或评审机制，第三组在 JEV 路线内选择。只将真实跑过八题的配置投入百题；单种子小开发集用于筛选。
 
 ## 基准
 

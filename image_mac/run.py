@@ -136,6 +136,8 @@ async def run(args):
         model=args.model,benchmark=args.bench,decode_seed=args.seed,profile='paper' if args.paper else 'aligned',
         tools=tools,localization=os.getenv('MUSE_LOCALIZER','hf-sam3') if 'localize_objects' in tools else None,max_iterations=20,mode=args.mode,backend='jev' if args.jev_url else 'vlm',examples_sha256=hashlib.sha256(qa.encode()).hexdigest(),
         parser='qwen3_coder_client' if args.client_parser else 'server',temperature={'notool':0.1,'react':0.7 if args.paper else 0.1,'v3-new':[0,1],'trial':0.5 if args.proposal=='batch' else [0,1]}[args.mode],budget=40000 if args.paper else 10000,thinking=False)
+    if args.visual_s:
+        protocol.update(backend=args.visual_s+'-image-s',visual_input='original_thumbnail_png_200704px',tool_review_backend='vlm')
     if args.mode == 'trial' or args.development:
         protocol.update(proposal=args.proposal, review=args.review, decision=args.decision,
                         split='balanced-exploration' if args.development else 'evaluation',
@@ -178,7 +180,8 @@ async def run(args):
                 def emit(event,**fields):
                     trace.write(json.dumps(dict(event=event,**fields),ensure_ascii=False)+'\n');trace.flush()
                 wire=Wire(args.url,args.model,emit);agent.wire=wire;wire.parser=parser
-                agent.selector=Selector(wire,args.mode,args.seed,agent.sample,q,make_options(row['choices'])[0],qa,args.jev_url,proposal=args.proposal,review=args.review,decision_policy=args.decision,option_text=dict(zip(make_options(row['choices'])[0],row['choices'])))
+                if args.visual_s and len(imgs)!=1:raise ValueError('Image-aware S requires exactly one original image')
+                agent.selector=Selector(wire,args.mode,args.seed,agent.sample,q,make_options(row['choices'])[0],qa,args.jev_url,proposal=args.proposal,review=args.review,decision_policy=args.decision,option_text=dict(zip(make_options(row['choices'])[0],row['choices'])),visual_s=args.visual_s,visual_url=args.visual_url,image_path=imgs[0])
                 try:
                     result=await agent.act(q,images=list(map(str,imgs)),return_history=True,verbose=False,task_metadata={'dataset_id':sid})
                     answer=result['response'];forced=False
@@ -219,12 +222,16 @@ def main():
     profiles.add_argument('--offline-tools', action='store_true',help='All eleven local tools; omit the two external services')
     profiles.add_argument('--local-tools',action='store_true',help='Four-tool diagnostic only')
     p.add_argument('--client-parser',type=Path,help='Use matching local vLLM Qwen3-Coder parser on a server without auto tool parsing');p.add_argument('--jev-url');p.add_argument('--paper',action='store_true',help='Use original ReAct T=0.7 and 40000 output budget')
+    p.add_argument('--visual-s',choices=('qwen','visualjev'))
+    p.add_argument('--visual-url',help='VisualJev thumbnail choice endpoint')
     p.add_argument('--development',action='store_true')
     p.add_argument('--proposal',choices=PROPOSALS,default='native')
     p.add_argument('--review',choices=REVIEWS,default='original')
     p.add_argument('--decision',choices=DECISIONS,default='linear')
     a=p.parse_args()
     if a.mode!='trial' and (a.jev_url or (a.proposal,a.review,a.decision)!=('native','original','linear')):p.error('Component experiments require --mode trial')
+    if a.visual_s and (a.mode!='trial' or a.review!='grounded' or a.jev_url):p.error('Image-aware S requires grounded trial reviews and Qwen N/G')
+    if bool(a.visual_url)!=(a.visual_s=='visualjev'):p.error('--visual-url must accompany --visual-s visualjev')
     if a.paper and a.mode!='react':p.error('--paper is the ReAct protocol')
     asyncio.run(run(a))
 if __name__=='__main__':main()

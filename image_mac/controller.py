@@ -9,6 +9,7 @@ import httpx
 import jsonschema
 
 from . import prompts as p
+from .visual_review import ADAPTER_SHA256, VISUAL_SCOPE, original_thumbnail
 from .policies import batch_schema, decision
 from .wire import canonical,stable_seed
 
@@ -95,7 +96,7 @@ def trigger(calls,grades):
     return None
 
 class Selector:
-    def __init__(self,wire,version,seed,question_id,question,letters,examples,jev_url=None, *, proposal="native", review="original", decision_policy="linear", option_text=None):
+    def __init__(self,wire,version,seed,question_id,question,letters,examples,jev_url=None, *, proposal="native", review="original", decision_policy="linear", option_text=None, visual_s=None, visual_url=None, image_path=None):
         self.wire=wire
         self.version=version
         self.seed=seed
@@ -104,6 +105,10 @@ class Selector:
         self.letters=letters
         self.examples=examples
         self.jev_url=jev_url
+        self.visual_s=visual_s
+        self.visual_url=visual_url
+        self.image_path=image_path
+        self.thumbnail=None
         self.proposal=proposal
         self.review=review
         self.decision_policy=decision_policy
@@ -141,9 +146,28 @@ class Selector:
             elif axis == 'sufficiency':
                 rubric += '\n\n' + self.examples
             state['candidates']=[{'candidate_id':str(index),'call':call}]
+            visual = axis == 'sufficiency' and self.visual_s
+            if visual:
+                state['visual_access']=VISUAL_SCOPE
+                rubric+='\n'+VISUAL_SCOPE
+                if self.thumbnail is None:
+                    self.thumbnail=original_thumbnail(self.image_path)
             async with self.limit:
                 for attempt in range(2):
                     try:
+                        if visual == 'visualjev':
+                            opts=[p.FEEDBACK[axis][s][0] for s in (-1,0,1)]
+                            async with httpx.AsyncClient(trust_env=False,timeout=180) as h:
+                                resp=await h.post(self.visual_url.rstrip('/')+'/predict',json=dict(state=state,rubric=rubric,options=opts,image_png=self.thumbnail))
+                                resp.raise_for_status()
+                                row=resp.json()
+                            probs=row['probabilities'];idx=row['answer_index']
+                            if (row.get('adapter_sha256')!=ADAPTER_SHA256 or row.get('input_mode')!='original_thumbnail'
+                                or len(probs)!=3 or not all(math.isfinite(x) and 0<=x<=1 for x in probs)
+                                or not math.isclose(sum(probs),1,abs_tol=1e-5) or type(idx)!=int or idx!=probs.index(max(probs))):
+                                raise ValueError('Invalid VisualJev identity or score distribution')
+                            score=(-1,0,1)[idx];ev,adv=p.FEEDBACK[axis][score]
+                            return axis,dict(score=score,evaluation=ev,suggestion=adv,probabilities=probs)
                         if self.jev_url:
                             labels=(-1,0,1)
                             opts=[f'{s:+d}: {p.FEEDBACK[axis][s][0]}' for s in labels]
@@ -160,7 +184,10 @@ class Selector:
                             return axis,dict(score=score,evaluation=ev,suggestion=adv,probabilities=probs)
                         schema=p.RESPONSE_FORMAT
                         fmt=p.REVIEW_STYLE if grounded else p.FORMAT
-                        msg,finish=await self.wire.generation([dict(role='system',content=rubric+'\n'+fmt),dict(role='user',content=canonical(state))],
+                        content=canonical(state)
+                        if visual == 'qwen':
+                            content=[dict(type='image_url',image_url={'url':'data:image/png;base64,'+self.thumbnail}),dict(type='text',text=content)]
+                        msg,finish=await self.wire.generation([dict(role='system',content=rubric+'\n'+fmt),dict(role='user',content=content)],
                             0.1,stable_seed(self.seed,self.qid,step,phase,index,axis,attempt),4096,axis,schema=schema)
                         if finish!='stop':raise ValueError(f'Incomplete review: {finish}')
                         row=json.loads(msg['content'])
