@@ -67,6 +67,19 @@ class SufficiencyPrompts(unittest.TestCase):
         self.assertEqual(decision(calls,[0,.1],[g(0),g(1)],'anchor')[1],1)
         self.assertEqual(decision(calls,[0,.1],[{},{}],'anchor')[1],1)
 
+    def test_type_centering_only_removes_between_class_base_offsets(self):
+        from image_mac.policies import decision
+        tools=[{'tool':'crop'},{'tool':'ocr'}]
+        g=[{'evidence':{'score':1}},{'evidence':{'score':1}}]
+        self.assertEqual(decision(tools,[-.6,-.4],g,'linear'),decision(tools,[-.6,-.4],g,'typecenter'))
+        calls=[{'tool':ANSWER},*tools]
+        grades=[{'sufficiency':{'score':1}},*g]
+        self.assertEqual(decision(calls,[-2,-.6,-.4],grades,'linear')[1],2)
+        out,ix=decision(calls,[-2,-.6,-.4],grades,'typecenter')
+        self.assertEqual(ix,0)
+        self.assertEqual(out[0],out[2])
+        self.assertAlmostEqual(out[2]-out[1],.2)
+
     def test_batch_schema_respects_tool_group_budget(self):
         import jsonschema
         from image_mac.policies import batch_schema
