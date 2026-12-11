@@ -110,11 +110,11 @@ class Selector:
         self.limit=asyncio.Semaphore(2)
 
     async def grade(self,call,schemas,history,step,remaining,phase,index):
-        v4=self.version=='v4'
+        detailed_review = self.version in ('v3-new', 'v4')
         success=[r for r in history if r['success']]
         axes=['sufficiency'] if call['tool']==ANSWER else ['evidence','consistency']
         async def review(axis):
-            rubric={'evidence':p.N,'consistency':p.G,'sufficiency':p.S_BASIC if v4 else p.S}[axis]
+            rubric={'evidence':p.N,'consistency':p.G,'sufficiency':p.S_BASIC if detailed_review else p.S}[axis]
             state=dict(question=self.question,visual_access='Planner sees original and returned images. Evaluator sees text and image references.')
             if axis=='consistency':
                 used=call['args']['calls'] if call['tool']=='ToolGroup' else [call]
@@ -130,7 +130,7 @@ class Selector:
             else:
                 state['information']=success
             if axis=='evidence':state['remaining_action_rounds']=remaining
-            if axis=='sufficiency' and v4:rubric+='\n\n'+self.examples
+            if axis=='sufficiency' and detailed_review:rubric+='\n\n'+self.examples
             state['candidates']=[{'candidate_id':str(index),'call':call}]
             async with self.limit:
                 for attempt in range(2):
@@ -149,10 +149,10 @@ class Selector:
                                 raise ValueError('Invalid JEV distribution or identity')
                             score=labels[i];ev,adv=p.FEEDBACK[axis][score]
                             return axis,dict(score=score,evaluation=ev,suggestion=adv,probabilities=probs)
-                        schema=p.RESPONSE_FORMAT if v4 else V3_SCHEMA
-                        fmt=p.FORMAT if v4 else p.V3_FORMAT
+                        schema=p.RESPONSE_FORMAT if detailed_review else V3_SCHEMA
+                        fmt=p.FORMAT if detailed_review else p.V3_FORMAT
                         msg,finish=await self.wire.generation([dict(role='system',content=rubric+'\n'+fmt),dict(role='user',content=canonical(state))],
-                            0.1 if v4 else 0,stable_seed(self.seed,self.qid,step,phase,index,axis,attempt),4096,axis,schema=schema)
+                            0.1 if detailed_review else 0,stable_seed(self.seed,self.qid,step,phase,index,axis,attempt),4096,axis,schema=schema)
                         if finish!='stop':raise ValueError(f'Incomplete review: {finish}')
                         row=json.loads(msg['content'])
                         jsonschema.validate(row,schema['json_schema']['schema'])
@@ -224,12 +224,15 @@ class Selector:
         if reason:
             packet=dict(trigger=reason,candidates=calls,grades=grades,validation=errors)
             try:
-                repair=await native(p.NATIVE_RECOVER+'\n'+canonical(packet),0.5 if v4 else 0.,6)
+                repair=await native(p.NATIVE_RECOVER+'\n'+canonical(packet),0.5 if self.version in ('v3-new', 'v4') else 0.,6)
                 if repair is None:raise ValueError('Empty recovery action')
             except (ValueError,TypeError,jsonschema.ValidationError):
-                if anchor is None:raise ValueError('No valid recovery action')
+                if self.version == 'v3-new' or anchor is None:raise ValueError('No valid recovery action')
                 win,review=anchor,grades[calls.index(anchor)]
             else:
+                if self.version == 'v3-new':
+                    self.wire.emit('recovery', calls=[repair], selected=0, rescored=False)
+                    return repair, None
                 pool=[anchor,repair] if anchor and not v4 else [repair]
                 rg=await grades_for(pool,'recovery')
                 common=set.intersection(*[{a for a,g in row.items() if g is not None} for row in rg])

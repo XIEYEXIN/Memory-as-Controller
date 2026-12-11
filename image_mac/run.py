@@ -123,7 +123,7 @@ async def run(args):
     if len(samples)!=SPLITS[args.bench]:raise ValueError('Unexpected split size')
     ids=[str(r['idx']) for r in samples]
     if len(ids)!=len(set(ids)):raise ValueError('Duplicate IDs in evaluation')
-    qa=examples(args.data,args.bench,samples) if args.mode=='v4' else ''
+    qa=examples(args.data,args.bench,samples) if args.mode in ('v4', 'v3-new') else ''
     tools = [] if args.mode == 'notool' else (LOCAL if args.local_tools else OFFLINE if args.offline_tools else TOOLS)
     if tools == TOOLS and not all(os.environ.get(k) for k in ('GOOGLE_SEARCH_API_KEY','WOLFRAM_ALPHA_API_KEYS')):
         raise ValueError('The 13-tool profile requires Serper and Wolfram Alpha keys')
@@ -132,7 +132,7 @@ async def run(args):
         code_sha256=source_hash(),
         model=args.model,benchmark=args.bench,decode_seed=args.seed,profile='paper' if args.paper else 'aligned',
         tools=tools,localization=os.getenv('MUSE_LOCALIZER','hf-sam3') if 'localize_objects' in tools else None,max_iterations=20,mode=args.mode,backend='jev' if args.jev_url else 'vlm',examples_sha256=hashlib.sha256(qa.encode()).hexdigest(),
-        parser='qwen3_coder_client' if args.client_parser else 'server',temperature={'notool':0.1,'react':0.7 if args.paper else 0.1,'v3':[0,1],'v4':0.5}[args.mode],budget=40000 if args.paper else 10000,thinking=False)
+        parser='qwen3_coder_client' if args.client_parser else 'server',temperature={'notool':0.1,'react':0.7 if args.paper else 0.1,'v3':[0,1],'v3-new':[0,1],'v4':0.5}[args.mode],budget=40000 if args.paper else 10000,thinking=False)
     if args.limit is not None:
         samples=samples[:args.limit]
     protocol['cohort']=[s['idx'] for s in samples]
@@ -148,6 +148,8 @@ async def run(args):
     done=set()
     for f in out.glob('sample-*.json'):
         done.add(str(json.loads(f.read_text())['sample_id']))
+    if args.mode == 'v3-new':
+        done.update(str(json.loads(f.read_text())['sample_id']) for f in out.glob('unscored-*.json'))
     with tempfile.TemporaryDirectory(prefix='muse-eval-') as scratch:
         agent=ImageAgent(tool_bank=tools,model_name=args.model,base_url=args.url,api_keys=['local'],max_iterations=20,
             max_concurrent_per_key=1,memory_dir=scratch,system_template_dir=str(ROOT/'template'))
@@ -174,6 +176,15 @@ async def run(args):
                     result=await agent.act(q,images=list(map(str,imgs)),return_history=True,verbose=False,task_metadata={'dataset_id':sid})
                     answer=result['response'];forced=False
                     if not result['success']:
+                        if args.mode == 'v3-new' and (
+                            answer == 'Error calling LLM: No valid recovery action'
+                            or re.fullmatch(r'Error calling LLM: absolute aspect ratio must be smaller than [0-9.]+, got [0-9.]+', answer)
+                        ):
+                            failure = out / f'unscored-{sid}.json'
+                            tmp = failure.with_suffix('.tmp')
+                            tmp.write_text(json.dumps(dict(sample_id=sid, termination=answer)))
+                            tmp.replace(failure)
+                            continue
                         if not answer.startswith('Maximum action iterations'):raise RuntimeError(answer)
                         if args.mode!='react':
                             last,end=await wire.generation([dict(role='system',content=prompts.FRESH),agent.original],0.1,
@@ -192,7 +203,7 @@ async def run(args):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bench',choices=SPLITS,required=True)
-    p.add_argument('--mode',choices=['notool','react','v3','v4'],required=True)
+    p.add_argument('--mode',choices=['notool','react','v3','v3-new','v4'],required=True)
     p.add_argument('--data',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--model',default='Qwen3.5-9B');p.add_argument('--url',default='http://127.0.0.1:8000/v1')
     p.add_argument('--seed',type=int,choices=(42,43,44),default=42)

@@ -49,7 +49,7 @@ class SufficiencyPrompts(unittest.TestCase):
         from image_mac.controller import Selector
         from image_mac import prompts
 
-        for version in ('v3', 'v4'):
+        for version in ('v3', 'v3-new', 'v4'):
             row = {'score': 0}
             if version == 'v3':
                 row['reason'] = 'Visual evidence remains uncertain.'
@@ -62,7 +62,26 @@ class SufficiencyPrompts(unittest.TestCase):
             asyncio.run(s.grade({'tool': ANSWER, 'args': {'answer': 'A'}}, {}, [], 0, 20, 'normal', 0))
             system, user = wire.generation.call_args.args[0]
             self.assertTrue(system['content'].startswith(prompts.S))
-            self.assertEqual('Correct answer:' in system['content'], version == 'v4')
+            self.assertEqual('Correct answer:' in system['content'], version != 'v3')
             self.assertNotIn('closest alternative', system['content'])
             self.assertNotIn('Correct answer:', user['content'])
             self.assertEqual(json.loads(user['content'])['question'], 'Current question?')
+
+    def test_new_v3_native_proposal_and_ungraded_recovery(self):
+        import asyncio
+        from unittest.mock import AsyncMock, Mock
+        from image_mac.controller import Selector
+
+        wire = Mock()
+        wire.generation = AsyncMock(side_effect=[
+            ({'content': 'Answer: A'}, 'stop'),
+            ({'content': 'NO_ALTERNATIVE'}, 'stop'),
+            ({'content': 'Answer: B'}, 'stop'),
+        ])
+        selector = Selector(wire, 'v3-new', 42, 'id', 'Question?', 'AB', 'examples')
+        selector.grade = AsyncMock(return_value={'sufficiency': {'score': -1}})
+        action, review = asyncio.run(selector.choose([], [], [], 0, 20))
+        self.assertEqual(action['args']['answer'], 'B')
+        self.assertIsNone(review)
+        self.assertEqual([c.args[1] for c in wire.generation.call_args_list], [0, 1, 0.5])
+        self.assertEqual(selector.grade.await_count, 1)

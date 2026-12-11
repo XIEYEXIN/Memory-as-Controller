@@ -18,7 +18,7 @@ def summarize(directory):
     total = sum(row['score'] for row in rows.values())
     rounds = sum(row['action_rounds'] for row in rows.values())
     return [manifest['model'], manifest['benchmark'], str(manifest['decode_seed']),
-            manifest['mode'], manifest['backend'] if manifest['mode'] in ('v3', 'v4') else '—',
+            manifest['mode'], manifest['backend'] if manifest['mode'] in ('v3', 'v3-new', 'v4') else '—',
             manifest['profile'], str(len(manifest['tools'])), f'{n}/{len(cohort)}',
             f'{total / n:.1%}' if n else '—', f'{rounds / n:.2f}' if n else '—']
 
