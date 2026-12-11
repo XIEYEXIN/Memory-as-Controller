@@ -13,7 +13,7 @@
 | [MaC v4 · G/S 消融](https://github.com/XIEYEXIN/Memory-as-Controller/tree/spatial/mac-v4-gs) | 一次四项，工具仅评 G，终答评 S。移除前八轮取证偏好与显式终答提醒。恢复的合法 R 直接采用，跳过恢复评分。 |
 | [MaC v4 · 双后端](https://github.com/XIEYEXIN/Memory-as-Controller/tree/spatial/mac-v4) | 一次 T=0.5 提四项 → 去重 → 逐候选基础分 → 工具 N/G、终答 S → z + 4(F+1)/2 → 执行赢家。恢复只生成 R，合法即采用。VLM 给分、评价与建议；VideoJev-4B 用三档选项头。最近两轮仅附已选工具的评语。 |
 
-**图像理解**　[MuSEAgent · ReAct 与 MaC v3/v4](https://github.com/XIEYEXIN/Memory-as-Controller/tree/image/museagent)。
+**图像理解**　[MuSEAgent · ReAct、MaC v3 与组件消融](https://github.com/XIEYEXIN/Memory-as-Controller/tree/image/museagent)。
 
 **本地评测**　成绩和轨迹保存在运行主机。按模型、benchmark、解码种子、方法索引。
 
