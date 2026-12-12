@@ -24,7 +24,7 @@
 
 ## 固定评测
 
-Qwen3.5-9B Instruct，关闭 thinking。每题 20 步，11 个离线工具，主回复最多 10,000 tokens，评审最多 4,096，评审及两条基线 T=0.1。解码种子为 42–47，按题号、步骤和阶段派生请求种子。相同题单和选项顺序跨种子复用。各组统计逐题准确率及平均动作轮数。
+Qwen3.5-9B Instruct，关闭 thinking。每题 20 步，11 个离线工具，主回复最多 10,000 tokens，评审最多 4,096，评审及两条基线 T=0.1。HR-Bench 使用解码种子 42–47，VStar、CV-Bench 和 BLINK 使用 42、43、44。按题号、步骤和阶段派生请求种子。相同题单和选项顺序跨种子复用。各组统计逐题准确率及平均动作轮数。
 
 | 基准 | 题数 | 取题方式 |
 |---|---:|---|
@@ -33,7 +33,7 @@ Qwen3.5-9B Instruct，关闭 thinking。每题 20 步，11 个离线工具，主
 | CV-Bench | 100 | 图像版 test，计数、空间关系、深度顺序、相对距离各 25 题 |
 | BLINK | 100 | val，14 类各 7 或 8 题，保留单图或多图的原始顺序 |
 
-后三个基准的六种子队列只运行 `v3-lanes`。CV-Bench、BLINK 是固定子集，报告子集准确率。按题型分层，抽题 RNG 固定为 42。S 示例从同一基准的非评测题中选取，排除评测图片和相同题干。原作者的 Zoom_Bench、MME_RealWorld_Lite 读取接口保留。
+后三个基准共 9 组、888 题次，只运行 `v3-lanes`。CV-Bench、BLINK 是固定子集，报告子集准确率。按题型分层，抽题 RNG 固定为 42。S 示例从同一基准的非评测题中选取，排除评测图片和相同题干。原作者的 Zoom_Bench、MME_RealWorld_Lite 读取接口保留。
 
 ## 部署与复现
 
@@ -58,7 +58,7 @@ export MUSE_LOCALIZER=spatial-sam3.1
 for b in VStar CV-Bench BLINK; do
   root="/path/to/cohorts/$b"
   if [[ "$b" == VStar ]]; then root=/path/to/muse-data; fi
-  for s in 42 43 44 45 46 47; do
+  for s in 42 43 44; do
     python -m image_mac.run --mode v3-lanes --offline-tools --bench "$b" --seed "$s" \
       --data "$root" --url http://127.0.0.1:8000/v1 --out "results/Qwen3.5-9B/$b/decode-seed-$s/v3-lanes"
   done
