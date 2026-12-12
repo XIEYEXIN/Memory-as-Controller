@@ -41,56 +41,6 @@ class ImageDecisions(unittest.TestCase):
         self.assertNotEqual(stable_seed(42, 'q', 1), stable_seed(43, 'q', 1))
 
 
-class SufficiencyPrompts(unittest.TestCase):
-    def test_grounded_review_resolves_actual_option_without_examples(self):
-        import asyncio
-        import json
-        from unittest.mock import AsyncMock, Mock
-        from image_mac.controller import Selector
-        row=dict(score=0,evaluation='Only a crop reference is available.',suggestion='Check the relevant crop.')
-        for review in ('original','grounded'):
-            wire=Mock()
-            wire.generation=AsyncMock(return_value=({'content':json.dumps(row)},'stop'))
-            selector=Selector(wire,'trial',42,'id','Question?', 'AB','Reference example',
-                              review=review,option_text={'A':'Left','B':'Right'})
-            asyncio.run(selector.grade({'tool':ANSWER,'args':{'answer':'B'}},{},[],0,20,'normal',0))
-            system,user=wire.generation.call_args.args[0]
-            state=json.loads(user['content'])
-            self.assertEqual('Reference example' in system['content'],review=='original')
-            self.assertEqual(state.get('submitted_option_text'),'Right' if review=='grounded' else None)
-
-    def test_anchor_only_changes_an_observed_terminal_tie(self):
-        from image_mac.policies import decision
-        calls=[{'tool':ANSWER}]*2
-        g=lambda val: {'sufficiency':{'score':val}}
-        self.assertEqual(decision(calls,[0,.1],[g(0),g(0)],'anchor')[1],0)
-        self.assertEqual(decision(calls,[0,.1],[g(0),g(1)],'anchor')[1],1)
-        self.assertEqual(decision(calls,[0,.1],[{},{}],'anchor')[1],1)
-
-    def test_type_centering_only_removes_between_class_base_offsets(self):
-        from image_mac.policies import decision
-        tools=[{'tool':'crop'},{'tool':'ocr'}]
-        g=[{'evidence':{'score':1}},{'evidence':{'score':1}}]
-        self.assertEqual(decision(tools,[-.6,-.4],g,'linear'),decision(tools,[-.6,-.4],g,'typecenter'))
-        calls=[{'tool':ANSWER},*tools]
-        grades=[{'sufficiency':{'score':1}},*g]
-        self.assertEqual(decision(calls,[-2,-.6,-.4],grades,'linear')[1],2)
-        out,ix=decision(calls,[-2,-.6,-.4],grades,'typecenter')
-        self.assertEqual(ix,0)
-        self.assertEqual(out[0],out[2])
-        self.assertAlmostEqual(out[2]-out[1],.2)
-
-    def test_batch_schema_respects_tool_group_budget(self):
-        import jsonschema
-        from image_mac.policies import batch_schema
-        schemas={'ocr':{'parameters':{'type':'object','required':['image'],'properties':{'image':{'type':'string'}}}}}
-        call={'tool':'ocr','args':{'image':'img_0'}}
-        data={'actions':[{'tool':'ToolGroup','args':{'calls':[call,call]}}]}
-        for remaining in (1,2):
-            validator=jsonschema.Draft202012Validator(batch_schema(schemas,'AB',remaining)['json_schema']['schema'])
-            self.assertEqual(validator.is_valid(data),remaining==2)
-            self.assertFalse(validator.is_valid({'actions':[call]*5}))
-
     def test_new_v3_native_proposal_and_ungraded_recovery(self):
         import asyncio
         from unittest.mock import AsyncMock, Mock
@@ -109,3 +59,22 @@ class SufficiencyPrompts(unittest.TestCase):
         self.assertIsNone(review)
         self.assertEqual([c.args[1] for c in wire.generation.call_args_list], [0, 1, 0.5])
         self.assertEqual(selector.grade.await_count, 1)
+
+    def test_lanes_continue_past_abstention_and_use_base_on_equal_s(self):
+        import asyncio
+        from unittest.mock import AsyncMock, Mock
+        from image_mac import prompts
+        from image_mac.controller import Selector
+        wire = Mock()
+        wire.generation = AsyncMock(side_effect=[
+            ({'content': 'Answer: '+c if c else 'NO_ALTERNATIVE'}, 'stop')
+            for c in ('A', '', 'B', 'B', 'C', 'D')])
+        wire.logits = AsyncMock(return_value=[-.8,-.1,-.3,-.4])
+        selector = Selector(wire, 'v3-lanes', 42, 'sample', 'Question?', 'ABCD', 'examples')
+        selector.grade = AsyncMock(return_value={'sufficiency': {'score': 1}})
+        action, _ = asyncio.run(selector.choose([], [], [], 0, 20))
+        self.assertEqual(action['args']['answer'], 'B')
+        self.assertEqual(selector.grade.await_count, 4)
+        self.assertEqual([c.args[1] for c in wire.generation.call_args_list], [0,1,1,1,1,1])
+        for hint, call in zip(prompts.LANES, wire.generation.call_args_list[1:]):
+            self.assertIn(hint, call.args[0][-1]['content'])

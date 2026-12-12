@@ -1,16 +1,12 @@
 """Per-step selection over MuSE tool calls. Execution stays in the upstream loop."""
 import asyncio
 import json
-import math
 import re
 from statistics import mean
 
-import httpx
 import jsonschema
 
 from . import prompts as p
-from .visual_review import ADAPTER_SHA256, VISUAL_SCOPE, original_thumbnail
-from .policies import batch_schema, decision
 from .wire import canonical,stable_seed
 
 ANSWER='ReturnAnswer'
@@ -96,7 +92,7 @@ def trigger(calls,grades):
     return None
 
 class Selector:
-    def __init__(self,wire,version,seed,question_id,question,letters,examples,jev_url=None, *, proposal="native", review="original", decision_policy="linear", option_text=None, visual_s=None, visual_url=None, image_path=None):
+    def __init__(self,wire,version,seed,question_id,question,letters,examples):
         self.wire=wire
         self.version=version
         self.seed=seed
@@ -104,23 +100,14 @@ class Selector:
         self.question=question
         self.letters=letters
         self.examples=examples
-        self.jev_url=jev_url
-        self.visual_s=visual_s
-        self.visual_url=visual_url
-        self.image_path=image_path
-        self.thumbnail=None
-        self.proposal=proposal
-        self.review=review
-        self.decision_policy=decision_policy
-        self.option_text=option_text or {}
+        self.proposal = 'lanes' if version == 'v3-lanes' else 'native'
         self.limit=asyncio.Semaphore(2)
 
     async def grade(self,call,schemas,history,step,remaining,phase,index):
-        grounded = self.review == 'grounded'
         success=[r for r in history if r['success']]
         axes=['sufficiency'] if call['tool']==ANSWER else ['evidence','consistency']
         async def review(axis):
-            rubric={'evidence':p.N,'consistency':p.G,'sufficiency':p.S if grounded else p.S_BASIC}[axis]
+            rubric={'evidence':p.N,'consistency':p.G,'sufficiency':p.S_BASIC}[axis]
             state=dict(question=self.question,visual_access='Planner sees original and returned images. Evaluator sees text and image references.')
             if axis=='consistency':
                 used=call['args']['calls'] if call['tool']=='ToolGroup' else [call]
@@ -136,58 +123,15 @@ class Selector:
             else:
                 state['information']=success
             if axis=='evidence':state['remaining_action_rounds']=remaining
-            if grounded:
-                rubric += {'evidence':p.EVIDENCE_RULES, 'consistency':p.CONTRACT_RULES, 'sufficiency':p.ANSWER_RULES}[axis]
-                if axis == 'consistency':
-                    generated = [m[1] for h in history if (m := re.match(r'^Generated (img_\d+):', h['observation']))]
-                    state['known_image_ids'] = ['img_0', *generated]
-                if axis == 'sufficiency':
-                    state['submitted_option_text'] = self.option_text[call['args']['answer']]
-            elif axis == 'sufficiency':
+            if axis == 'sufficiency':
                 rubric += '\n\n' + self.examples
             state['candidates']=[{'candidate_id':str(index),'call':call}]
-            visual = axis == 'sufficiency' and self.visual_s
-            if visual:
-                state['visual_access']=VISUAL_SCOPE
-                rubric+='\n'+VISUAL_SCOPE
-                if self.thumbnail is None:
-                    self.thumbnail=original_thumbnail(self.image_path)
             async with self.limit:
                 for attempt in range(2):
                     try:
-                        if visual == 'visualjev':
-                            opts=[p.FEEDBACK[axis][s][0] for s in (-1,0,1)]
-                            async with httpx.AsyncClient(trust_env=False,timeout=180) as h:
-                                resp=await h.post(self.visual_url.rstrip('/')+'/predict',json=dict(state=state,rubric=rubric,options=opts,image_png=self.thumbnail))
-                                resp.raise_for_status()
-                                row=resp.json()
-                            probs=row['probabilities'];idx=row['answer_index']
-                            if (row.get('adapter_sha256')!=ADAPTER_SHA256 or row.get('input_mode')!='original_thumbnail'
-                                or len(probs)!=3 or not all(math.isfinite(x) and 0<=x<=1 for x in probs)
-                                or not math.isclose(sum(probs),1,abs_tol=1e-5) or type(idx)!=int or idx!=probs.index(max(probs))):
-                                raise ValueError('Invalid VisualJev identity or score distribution')
-                            score=(-1,0,1)[idx];ev,adv=p.FEEDBACK[axis][score]
-                            return axis,dict(score=score,evaluation=ev,suggestion=adv,probabilities=probs)
-                        if self.jev_url:
-                            labels=(-1,0,1)
-                            opts=[f'{s:+d}: {p.FEEDBACK[axis][s][0]}' for s in labels]
-                            async with httpx.AsyncClient(trust_env=False,timeout=3600) as h:
-                                resp=await h.post(self.jev_url.rstrip('/')+'/predict',json=dict(state=state,rubric=rubric,options=opts))
-                                resp.raise_for_status()
-                                row=resp.json()
-                            i=row['answer_index']; probs=row['probabilities']
-                            if (row['checkpoint_id']!=p.JEV_CHECKPOINT or row['input_mode']!='text_only' or row['model']!=p.JEV_MODEL or
-                                type(i)!=int or len(probs)!=3 or not all(math.isfinite(x) and 0<=x<=1 for x in probs)
-                                or not math.isclose(sum(probs),1,abs_tol=1e-5) or i!=probs.index(max(probs))):
-                                raise ValueError('Invalid JEV distribution or identity')
-                            score=labels[i];ev,adv=p.FEEDBACK[axis][score]
-                            return axis,dict(score=score,evaluation=ev,suggestion=adv,probabilities=probs)
                         schema=p.RESPONSE_FORMAT
-                        fmt=p.REVIEW_STYLE if grounded else p.FORMAT
-                        content=canonical(state)
-                        if visual == 'qwen':
-                            content=[dict(type='image_url',image_url={'url':'data:image/png;base64,'+self.thumbnail}),dict(type='text',text=content)]
-                        msg,finish=await self.wire.generation([dict(role='system',content=rubric+'\n'+fmt),dict(role='user',content=content)],
+                        fmt=p.FORMAT
+                        msg,finish=await self.wire.generation([dict(role='system',content=rubric+'\n'+fmt),dict(role='user',content=canonical(state))],
                             0.1,stable_seed(self.seed,self.qid,step,phase,index,axis,attempt),4096,axis,schema=schema)
                         if finish!='stop':raise ValueError(f'Incomplete review: {finish}')
                         row=json.loads(msg['content'])
@@ -221,49 +165,31 @@ class Selector:
             else:
                 calls.append(candidate)
 
-        if self.proposal == 'batch':
-            fmt = batch_schema(schemas,self.letters,remaining)
-            msg,end = await self.wire.generation([*context,dict(role='user',content=p.BATCH)],0.5,
-                stable_seed(self.seed,self.qid,step,'proposal',0),10000,'batch_proposal',schema=fmt)
+        for i in range(6):
+            hint = ''
+            if i:
+                instruction = p.DIVERSITY if self.proposal == 'native' else p.ALTERNATIVES+' '+p.LANES[i-1]
+                hint = instruction+'\n'+canonical(calls)
             try:
-                if end != 'stop':
-                    raise ValueError('Incomplete batch: '+end)
-                batch = json.loads(msg['content'])
-                jsonschema.validate(batch,fmt['json_schema']['schema'])
-                for raw in batch['actions']:
-                    if raw['tool']=='ToolGroup':
-                        for member in raw['args']['calls']:
-                            parse_action(canonical(member),schemas,self.letters)
-                        keep(raw)
-                    else:
-                        keep(parse_action(canonical(raw),schemas,self.letters))
+                candidate=await native(hint,1. if i else 0.,i)
             except (ValueError,TypeError,jsonschema.ValidationError) as exc:
                 errors.append(str(exc)[:250])
-        else:
-            for i in range(6):
-                hint = ''
-                if i:
-                    instruction = p.DIVERSITY if self.proposal == 'native' else p.ALTERNATIVES+' '+p.LANES[i-1]
-                    hint = instruction+'\n'+canonical(calls)
-                try:
-                    candidate=await native(hint,1. if i else 0.,i)
-                except (ValueError,TypeError,jsonschema.ValidationError) as exc:
-                    errors.append(str(exc)[:250])
-                    continue
-                if candidate is None:
-                    if self.proposal == 'native' and i:
-                        break
-                    errors.append('No alternative for this approach')
-                    continue
-                keep(candidate)
-                if len(calls)==4:
+                continue
+            if candidate is None:
+                if self.proposal == 'native' and i:
                     break
+                errors.append('No alternative for this approach')
+                continue
+            keep(candidate)
+            if len(calls)==4:
+                break
         records=observations(history)
         async def grades_for(pool,phase):
             return await asyncio.gather(*(self.grade(c,schemas,records,step,remaining,phase,i) for i,c in enumerate(pool)))
         z=await self.wire.logits(context,calls) if len(calls)>1 else [0.]*len(calls)
         grades=await grades_for(calls,'normal')
-        combined,initial=decision(calls,z,grades,self.decision_policy)
+        combined = [base + 2 * value(row) for base, row in zip(z, grades)]
+        initial = max(range(len(combined)), key=combined.__getitem__) if calls else None
         win,review=(calls[initial],grades[initial]) if calls else (None,None)
         reason=trigger(calls,grades)
         self.wire.emit('pool',calls=calls,checks=errors,base=z,grades=grades,combined=combined,initial=initial,recovery=reason)

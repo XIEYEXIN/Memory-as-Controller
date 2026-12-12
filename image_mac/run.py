@@ -14,10 +14,9 @@ from agent.mm_agent import MultimodalAgent
 from api.vision_utils import build_multimodal_message
 from runner.runner import make_options, evaluate_answer, extract_answer
 from runner.task_instructions import get_task_instruction
-from .policies import PROPOSALS, REVIEWS, DECISIONS
 from . import prompts
 from .controller import ANSWER, Selector, feedback_history
-from .data import REVISION,SPLITS,rows,metadata,verified,development_rows
+from .data import REVISION,SPLITS,rows,metadata,verified,EXTERNAL
 from .wire import Wire,canonical,stable_seed
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -32,7 +31,7 @@ def question(row):
     return q+'\n\n'+get_task_instruction(row['type'])
 
 def examples(root,bench,evaluation):
-    files=metadata(root)
+    files=metadata(root,EXTERNAL.get(bench,REVISION))
     def identities(row):
         return {files[f'images/{bench}/images/{im}']['blobId'] for im in row['images']}
     used_images=set().union(*(identities(row) for row in evaluation))
@@ -116,31 +115,33 @@ def source_hash():
 
 
 async def run(args):
-    files=metadata(args.data)
+    revision = EXTERNAL.get(args.bench, REVISION)
+    files=metadata(args.data,revision)
     for split in ('evaluation','exploration'):
         name=f'data/{args.bench}/{split}/dataset.jsonl'
         if not verified(args.data/name,files[name]):raise ValueError('Frozen split differs: '+name)
     samples=rows(args.data,args.bench,'evaluation')
+    if args.bench in EXTERNAL:
+        protocol_file = ROOT/'protocol'/f'{args.bench}.json'
+        pinned = json.loads(protocol_file.read_text())
+        if pinned['revision'] != revision or pinned['files'] != files:
+            raise ValueError('External cohort manifest mismatch')
     if len(samples)!=SPLITS[args.bench]:raise ValueError('Unexpected split size')
     ids=[str(r['idx']) for r in samples]
     if len(ids)!=len(set(ids)):raise ValueError('Duplicate IDs in evaluation')
-    qa=examples(args.data,args.bench,samples) if args.mode == 'v3-new' or (args.mode == 'trial' and args.review == 'original') else ''
-    if args.development:
-        samples=development_rows(args.data,args.bench,samples)
+    qa=examples(args.data,args.bench,samples) if args.mode in ('v3-new','v3-lanes') else ''
     tools = [] if args.mode == 'notool' else (LOCAL if args.local_tools else OFFLINE if args.offline_tools else TOOLS)
     if tools == TOOLS and not all(os.environ.get(k) for k in ('GOOGLE_SEARCH_API_KEY','WOLFRAM_ALPHA_API_KEYS')):
         raise ValueError('The 13-tool profile requires Serper and Wolfram Alpha keys')
-    protocol=dict(upstream='ad1d6c7b209cd68f6336b884eb733856e836b173',data_revision=REVISION,
+    protocol=dict(upstream='ad1d6c7b209cd68f6336b884eb733856e836b173',data_revision=revision,
         dataset_sha256=hashlib.sha256((args.data/'data'/args.bench/'evaluation/dataset.jsonl').read_bytes()).hexdigest(),
         code_sha256=source_hash(),
         model=args.model,benchmark=args.bench,decode_seed=args.seed,profile='paper' if args.paper else 'aligned',
-        tools=tools,localization=os.getenv('MUSE_LOCALIZER','hf-sam3') if 'localize_objects' in tools else None,max_iterations=20,mode=args.mode,backend='jev' if args.jev_url else 'vlm',examples_sha256=hashlib.sha256(qa.encode()).hexdigest(),
-        parser='qwen3_coder_client' if args.client_parser else 'server',temperature={'notool':0.1,'react':0.7 if args.paper else 0.1,'v3-new':[0,1],'trial':0.5 if args.proposal=='batch' else [0,1]}[args.mode],budget=40000 if args.paper else 10000,thinking=False)
-    if args.visual_s:
-        protocol.update(backend=args.visual_s+'-image-s',visual_input='original_thumbnail_png_200704px',tool_review_backend='vlm')
-    if args.mode == 'trial' or args.development:
-        protocol.update(proposal=args.proposal, review=args.review, decision=args.decision,
-                        split='balanced-exploration' if args.development else 'evaluation',
+        tools=tools,localization=os.getenv('MUSE_LOCALIZER','hf-sam3') if 'localize_objects' in tools else None,max_iterations=20,mode=args.mode,backend='vlm',examples_sha256=hashlib.sha256(qa.encode()).hexdigest(),
+        parser='qwen3_coder_client' if args.client_parser else 'server',temperature={'notool':0.1,'react':0.7 if args.paper else 0.1,'v3-new':[0,1],'v3-lanes':[0,1]}[args.mode],budget=40000 if args.paper else 10000,thinking=False)
+    if args.mode in ('v3-new','v3-lanes'):
+        protocol.update(proposal='lanes' if args.mode=='v3-lanes' else 'native',
+                        review='original',decision='linear',split='evaluation',
                         rendered_questions_sha256=hashlib.sha256(canonical([question(r) for r in samples]).encode()).hexdigest())
     if args.limit is not None:
         samples=samples[:args.limit]
@@ -157,7 +158,7 @@ async def run(args):
     done=set()
     for f in out.glob('sample-*.json'):
         done.add(str(json.loads(f.read_text())['sample_id']))
-    if args.mode in ('v3-new','trial'):
+    if args.mode in ('v3-new','v3-lanes'):
         done.update(str(json.loads(f.read_text())['sample_id']) for f in out.glob('unscored-*.json'))
     with tempfile.TemporaryDirectory(prefix='muse-eval-') as scratch:
         agent=ImageAgent(tool_bank=tools,model_name=args.model,base_url=args.url,api_keys=['local'],max_iterations=20,
@@ -180,14 +181,15 @@ async def run(args):
                 def emit(event,**fields):
                     trace.write(json.dumps(dict(event=event,**fields),ensure_ascii=False)+'\n');trace.flush()
                 wire=Wire(args.url,args.model,emit);agent.wire=wire;wire.parser=parser
-                if args.visual_s and len(imgs)!=1:raise ValueError('Image-aware S requires exactly one original image')
-                agent.selector=Selector(wire,args.mode,args.seed,agent.sample,q,make_options(row['choices'])[0],qa,args.jev_url,proposal=args.proposal,review=args.review,decision_policy=args.decision,option_text=dict(zip(make_options(row['choices'])[0],row['choices'])),visual_s=args.visual_s,visual_url=args.visual_url,image_path=imgs[0])
+                agent.selector=Selector(wire,args.mode,args.seed,agent.sample,q,make_options(row['choices'])[0],qa)
                 try:
                     result=await agent.act(q,images=list(map(str,imgs)),return_history=True,verbose=False,task_metadata={'dataset_id':sid})
                     answer=result['response'];forced=False
                     if not result['success']:
-                        if args.mode in ('v3-new','trial') and (
+                        if args.mode in ('v3-new','v3-lanes') and (
                             answer == 'Error calling LLM: No valid recovery action'
+                            or re.fullmatch(r'Error calling LLM: Image size \(\d+ pixels\) exceeds limit of \d+ pixels, could be decompression bomb DOS attack\.', answer)
+                            or re.fullmatch(r'Error calling LLM: [a-z_]+: context exhausted \(\d+ input tokens\)', answer)
                             or re.fullmatch(r'Error calling LLM: absolute aspect ratio must be smaller than [0-9.]+, got [0-9.]+', answer)
                         ):
                             failure = out / f'unscored-{sid}.json'
@@ -213,25 +215,16 @@ async def run(args):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--bench',choices=SPLITS,required=True)
-    p.add_argument('--mode',choices=['notool','react','v3-new','trial'],required=True)
+    p.add_argument('--mode',choices=['notool','react','v3-new','v3-lanes'],required=True)
     p.add_argument('--data',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--model',default='Qwen3.5-9B');p.add_argument('--url',default='http://127.0.0.1:8000/v1')
-    p.add_argument('--seed',type=int,choices=(42,43,44),default=42)
+    p.add_argument('--seed',type=int,choices=(42,43,44,45,46,47),default=42)
     p.add_argument('--limit',type=int)
     profiles=p.add_mutually_exclusive_group()
     profiles.add_argument('--offline-tools', action='store_true',help='All eleven local tools; omit the two external services')
     profiles.add_argument('--local-tools',action='store_true',help='Four-tool diagnostic only')
-    p.add_argument('--client-parser',type=Path,help='Use matching local vLLM Qwen3-Coder parser on a server without auto tool parsing');p.add_argument('--jev-url');p.add_argument('--paper',action='store_true',help='Use original ReAct T=0.7 and 40000 output budget')
-    p.add_argument('--visual-s',choices=('qwen','visualjev'))
-    p.add_argument('--visual-url',help='VisualJev thumbnail choice endpoint')
-    p.add_argument('--development',action='store_true')
-    p.add_argument('--proposal',choices=PROPOSALS,default='native')
-    p.add_argument('--review',choices=REVIEWS,default='original')
-    p.add_argument('--decision',choices=DECISIONS,default='linear')
+    p.add_argument('--client-parser',type=Path,help='Use matching local vLLM Qwen3-Coder parser on a server without auto tool parsing');p.add_argument('--paper',action='store_true',help='Use original ReAct T=0.7 and 40000 output budget')
     a=p.parse_args()
-    if a.mode!='trial' and (a.jev_url or (a.proposal,a.review,a.decision)!=('native','original','linear')):p.error('Component experiments require --mode trial')
-    if a.visual_s and (a.mode!='trial' or a.review!='grounded' or a.jev_url):p.error('Image-aware S requires grounded trial reviews and Qwen N/G')
-    if bool(a.visual_url)!=(a.visual_s=='visualjev'):p.error('--visual-url must accompany --visual-s visualjev')
     if a.paper and a.mode!='react':p.error('--paper is the ReAct protocol')
     asyncio.run(run(a))
 if __name__=='__main__':main()

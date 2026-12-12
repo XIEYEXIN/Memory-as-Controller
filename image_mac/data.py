@@ -13,8 +13,15 @@ REVISION = 'a105b7a11cdf80f18951cb0349441b2b257e2b47'
 BASE = f'https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval/resolve/{REVISION}'
 SPLITS = {'VStar':96, 'HR_Bench':100, 'Zoom_Bench':311, 'MME_RealWorld_Lite':960}
 
-def metadata(root):
+EXTERNAL = {'CV-Bench':'bc284db50d036958861cb60cdd7b77612052ce0d',
+            'BLINK':'a3666eb249237ba3d5eca8db21176cc47967e040'}
+MUSE_SPLITS = tuple(SPLITS)
+SPLITS.update({bench:100 for bench in EXTERNAL})
+
+def metadata(root, revision=REVISION):
     path=root/'file-metadata.json'
+    if revision != REVISION and not path.exists():
+        raise FileNotFoundError('Run scripts/prepare_image_cohorts.py first')
     if not path.exists():
         root.mkdir(parents=True,exist_ok=True)
         with NamedTemporaryFile(dir=root,delete=False) as temp:
@@ -25,7 +32,7 @@ def metadata(root):
             tmp.replace(path)
         finally:tmp.unlink(missing_ok=True)
     data=json.loads(path.read_text())
-    if data['sha']!=REVISION:raise ValueError('Dataset revision mismatch')
+    if data['sha']!=revision:raise ValueError('Dataset revision mismatch')
     return {r['rfilename']:r for r in data['siblings']}
 
 def verified(path, entry):
@@ -62,7 +69,7 @@ def rows(root, bench, split):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('root', type=Path)
-    p.add_argument('--bench', choices=SPLITS, nargs='+',default=list(SPLITS))
+    p.add_argument('--bench', choices=MUSE_SPLITS, nargs='+',default=list(MUSE_SPLITS))
     p.add_argument('--images', action='store_true')
     p.add_argument('--limit',type=int)
     a=p.parse_args()
@@ -80,36 +87,3 @@ def main():
         print(f'{bench}: {len(samples)} evaluation rows',flush=True)
 if __name__=='__main__':
     main()
-
-
-def development_rows(root, bench, evaluation, size=8):
-    """Select disjoint exploration images; reserve the four original rubric examples."""
-    import random
-    entries = metadata(root)
-    def keys(row):
-        return {entries[f'images/{bench}/images/{im}']['blobId'] for im in row['images']}
-    seen = set().union(*(keys(row) for row in evaluation))
-    questions = {row['question'].strip() for row in evaluation}
-    candidates = []
-    for row in rows(root, bench, 'exploration'):
-        stem = row['question'].strip()
-        choices = row['choices']
-        matches = [i for i, opt in enumerate(choices) if opt.strip().casefold() == row['answer'].strip().casefold()]
-        if stem in questions or keys(row) & seen or len(matches) != 1:
-            continue
-        questions.add(stem)
-        seen.update(keys(row))
-        candidates.append(row)
-    eligible = [r for r in candidates[4:] if len(r['choices']) == 4 and not r.get('prompt')]
-    rng = random.Random(42)
-    picked = rng.sample(eligible, size)
-    placements = list(range(4)) * (size // 4)
-    rng.shuffle(placements)
-    result = []
-    for row, position in zip(picked, placements):
-        choices = list(row['choices'])
-        correct = next(i for i, opt in enumerate(choices) if opt.strip().casefold() == row['answer'].strip().casefold())
-        # Rotate the entire list to retain cyclic order. Original evaluation is read verbatim.
-        offset = (correct - position) % 4
-        result.append(dict(row, choices=choices[offset:] + choices[:offset]))
-    return result
