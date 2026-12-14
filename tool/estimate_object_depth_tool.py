@@ -100,5 +100,7 @@ class EstimateObjectDepthTool(BasicTool):
             return estimate_depth_tool.call(depth_params)
                 
         except Exception as e:
+            from tool.gpu_client import ToolInfrastructureError
+            if isinstance(e, ToolInfrastructureError):raise
             return {"error": f"Error estimating object depth: {str(e)}"}
 

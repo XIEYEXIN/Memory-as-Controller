@@ -42,6 +42,8 @@ def native_action(message, schemas, letters, remaining):
     for item in tools:
         f=item['function']
         actions.append(parse_action(canonical({'tool':f['name'],'args':json.loads(f['arguments'])}),schemas,letters))
+    if len(actions)>1 and any(a['tool']==ANSWER for a in actions):
+        raise ValueError('ReturnAnswer must be a standalone action')
     return actions[0] if len(actions)==1 else {'tool':'ToolGroup','args':{'calls':actions}}
 
 

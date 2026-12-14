@@ -15,6 +15,7 @@ SPLITS = {'VStar':96, 'HR_Bench':100, 'Zoom_Bench':311, 'MME_RealWorld_Lite':960
 
 EXTERNAL = {'CV-Bench':'bc284db50d036958861cb60cdd7b77612052ce0d',
             'BLINK':'a3666eb249237ba3d5eca8db21176cc47967e040'}
+EXTERNAL.update({'MMStar': '5b581d485fcfbb0f4c8fc0440fc4ecea17fb4ba1750c6446fd20833070552e95', '3DSRBench': 'aca625c2131252f438eb258a97565e0c4f00b8b4dce28ace084981ec5202ef65', 'SEED-Bench-Image': '4465a3ddcc287d53fec8e41521e84d8971dbe4de82d04dab44cc462f271beea3', 'MMBench': '27a54ae2e8f54502361cc5a41ed5fc35f4253af74734b5593d7b1de545eb5656'})
 MUSE_SPLITS = tuple(SPLITS)
 SPLITS.update({bench:100 for bench in EXTERNAL})
 

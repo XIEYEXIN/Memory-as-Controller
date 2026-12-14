@@ -1,39 +1,52 @@
-# MuSEAgent · 图像问答与 MaC v3
+# MuSEAgent · Memory as Controller
 
-**当前主版本为 `v3-lanes`，基础版本为 `v3-new`。** 两者沿用 MuSEAgent 的原生工具执行、图像引用和历史反馈。本分支还提供 `react` 和 `notool` 两条基线。实验结果与模型保存在本地。
+[全种子结果与近期论文基准清单](docs/evaluation/README.md) · [配对诊断](docs/diagnosis/README.md) · [137 条劣势记录](docs/diagnosis/cases.md) · [完整英文提示词](#逐阶段提示词)
 
-[MuSEAgent 论文](https://arxiv.org/abs/2603.27813) · [作者数据](https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval) · [CV-Bench](https://huggingface.co/datasets/nyu-visionx/CV-Bench) · [BLINK](https://huggingface.co/datasets/BLINK-Benchmark/BLINK)
+本分支 `image/museagent` 的当前实验入口为 **`python -m image_mac.run --mode v3-lanes --offline-tools`**。在 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具循环中，MaC 让同一模型逐次提出动作，依据历史反馈独立评审候选，再执行其中一个。`v3-new` 是早期对照。`run_muse_agent.py` 等上游入口保留供查阅。正式实验使用 Qwen3.5-9B Instruct，评估器同模型，未使用 JEV 或经验库检索。
 
-## 两种 MaC v3
+## 一道题怎么运行
 
-| 入口 | 首提 | 后续提案 | 遇到 NO_ALTERNATIVE |
-|---|---|---|---|
-| **v3-lanes** | T=0 | T=1，每次指定一个可能的证据缺口 | 跳过当前方向，继续下一个方向 |
-| v3-new | T=0 | T=1，要求提出不同且有用的动作 | 补提阶段停止采样 |
+| 入口 | 每次决策 | 终止 |
+|---|---|---|
+| `notool` | 原图与题目一次生成，T=0.1 | 提取 `Answer:` 后的答案，动作轮数记 0 |
+| `react` | 原生图文历史 → T=0.1 生成 → 工具反馈回到下一轮 | 无工具调用则结束，预算耗尽按原生 limit 记分 |
+| `v3-lanes` | 同一状态下首提 T=0，后续各 T=1，分五个方向尝试补证 | 只提交最终选中的终答，恢复也可直接提交 |
+| `v3-new` | 同样的温度和上限，补提统一用 DIVERSITY，补提返回 NO_ALTERNATIVE 即停 | 同上 |
 
-`v3-lanes` 对应 HR-Bench 冻结实验的 `lanes / linear / original / vlm`。按顺序检查目标或缺失观察、其他区域或测量、已有证据能否支持终答、独立复核、尚未尝试的路径。每次追加已提出且尚未执行的候选。每轮最多提案 6 次，收集到 4 个不同的合法动作即停止。一组并列调用算一个候选。
+1. **输入**　题干与选项按原顺序排列，附答题格式、图像编号及原图。主模型看到 11 个工具的原生函数契约、历次已执行动作、文字返回及派生图。首轮由模型自行分析，无单独规划模型。
+2. **逐次提案**　首提与后续都走原生接口。已用工具步数小于 8 时提示优先查证，证据充分可作答。补提按目标或缺失观察、另一视野或测量、现有证据可否作答、独立复核、其他路径依次引导，并带上本轮未执行候选。`v3-lanes` 收到 `NO_ALTERNATIVE` 继续下一方向。最多 6 次，凑满 4 个不同动作即停。
+3. **解析**　无工具的回复从末尾 `Answer: A` 等取选项，内部表示为 `ReturnAnswer`。检查工具名、参数 JSON Schema、组大小与选项范围。多个原生函数合成一个 `ToolGroup`，禁止组中混入 ReturnAnswer。按解析后整项相等去重，组内顺序有影响。合法只代表通过这层校验。
+4. **同前缀重算基础分**　多候选时，在相同图文消息后接 ACTION、函数说明和 BASE。逐候选将规范 JSON 作为未结束的 assistant 尾部，用 `prompt_logprobs` 一次读取该动作各位置真实 token 的条件 logprob。核验切分边界、前缀 token 完全一致、数值有限。取后缀均值，排除解释、补提方向和其余候选。K 个候选发 K 条评分请求，单候选令 z=0 并照常评审。
+5. **逐候选评审**　工具单项或整组各评一次 N（证据增益）和 G（合法性及精确重复），答案只评 S（充分性）。每次只看一个候选，互不可见。每轴独立检查 JSON 与句子约束，失败最多尝试两次，失败轴记 null。评审并发上限 2。
+6. **初选、恢复、执行**　按下式排序。如果触发恢复，给原生模型本轮候选、评审与校验错误，T=0.5 只重提一次。合法 R 直接执行，不和旧候选比较、不重评、不递归。无有效 R 记失败。只执行最后选中的动作。下一轮仅在最近两组已选工具的实际反馈后临时附对应短评。恢复组占一个位置且无短评。
+7. **预算**　环境最多 20 个工具步，一次组调用消耗组内函数数目。记录的动作轮数按一次提交的一组调用或一次终答计 1。MaC 耗尽工具预算才以 FRESH 和初始用户消息另答，标记 forced。恢复终答计正常提交。网络或服务故障应从断点恢复，题级错误保留在分母。
 
-## 从输入到提交
+### 决策函数
 
-1. 问题与选项、按原顺序编号的图片、工具契约和真实历史进入主模型。前八步偏好检查细节，允许证据足够时提交答案。ReAct 直接执行本轮原生回复，no-tool 在初始图文上直接作答。
-2. MaC 解析工具或答案，校验参数、剩余预算与选项范围，按解析后的动作去重。多候选在同一图文前缀上分别计算规范动作后缀的平均 token logprob，即 z。单候选省去基础分请求，仍然评审。
-3. 每个工具候选独立评 N 与 G，分别判断证据增益、可执行性和精确重复。每个终答单独评 S，附四组独立问答示例。评审读取问题及相关文字记录和图像引用，原始像素只进入主模型。每轴最多两次尝试，输出分数、评价和建议。
-4. F 为可用轴的平均，选择 z + 2F 最大的候选。无可用轴时保留缺分记录，仅靠基础分排序。同分时按提案顺序选取。
-5. 无合法候选、所有候选的适用轴均为 −1，或全是终答且每个 S 均为 −1 时，把候选、评审结果及校验错误传回主模型，以 T=0.5 重提一次，合法就直接使用。重提无效时记录错误。
-6. 只执行选中的工具组，下一轮在最近两个已评审且已选的工具组之后附执行前短评。主模型提交答案后结束。MaC 耗尽预算时由原始图文 fresh no-tool 作答，单独记录 forced。ReAct 保留原生耗尽处理。异常结束按零分计入总题数。
+令 $P(x)$ 是重算动作时的公共前缀，$t_{i,\ell}$ 是第 $i$ 个规范动作的第 $\ell$ 个 token。基础分是长度归一化的对数似然。
 
-## 固定评测
+$$
+z_i=\frac{1}{L_i}\sum_{\ell=1}^{L_i}\log p_\theta(t_{i,\ell}\mid P(x),t_{i,<\ell}),\qquad
+\pi_0(a_i\mid x)=\frac{\exp z_i}{\sum_j\exp z_j}.
+$$
 
-Qwen3.5-9B Instruct，关闭 thinking。每题 20 步，11 个离线工具，主回复最多 10,000 tokens，评审最多 4,096，评审及两条基线 T=0.1。HR-Bench 使用解码种子 42–47，VStar、CV-Bench 和 BLINK 使用 42、43、44。按题号、步骤和阶段派生请求种子。相同题单和选项顺序跨种子复用。各组统计逐题准确率及平均动作轮数。
+工具用 N、G，答案用 S，取值为 $-1,0,1$。$F_i$ 为可用轴的算术平均。全部缺失时该项对排序贡献为 0，日志仍保留 null。控制强度 $\beta=2$。
 
-| 基准 | 题数 | 取题方式 |
-|---|---:|---|
-| HR_Bench | 100 | 作者 evaluation，全量，保留历史实验协议 |
-| VStar | 96 | 作者 evaluation，属性 58 题、相对位置 38 题 |
-| CV-Bench | 100 | 图像版 test，计数、空间关系、深度顺序、相对距离各 25 题 |
-| BLINK | 100 | val，14 类各 7 或 8 题，保留单图或多图的原始顺序 |
+$$
+\pi(a_i\mid x)=\frac{\pi_0(a_i\mid x)\exp(2F_i)}{\sum_j\pi_0(a_j\mid x)\exp(2F_j)},\qquad
+i^*=\arg\max_i(z_i+2F_i).
+$$
 
-后三个基准共 9 组、888 题次，只运行 `v3-lanes`。CV-Bench、BLINK 是固定子集，报告子集准确率。按题型分层，抽题 RNG 固定为 42。S 示例从同一基准的非评测题中选取，排除评测图片和相同题干。原作者的 Zoom_Bench、MME_RealWorld_Lite 读取接口保留。
+代码直接取最大值，评审同分看基础分，总分再同分取先提出的一项。普通轮可以只有一个合法动作。恢复按代码顺序检查空池、全池所有适用轴都有效且均为 −1、纯终答池且每项至少一个 −1。当前答案只有 S，第三项已经被第二项覆盖。缺分不会满足全负。
+
+### 复核与配置
+
+- [控制器](image_mac/controller.py) · [完整提示词常量](image_mac/prompts.py) · [请求、随机种子和 logprob](image_mac/wire.py) · [运行入口及四组示例](image_mac/run.py) · [工具及图像历史](agent/mm_agent.py) · [题单与摘要](protocol/)
+- 最新四个基准的 12 组 MaC 源码摘要均为 `51a3d0ff30803979a04da7c7c97228a72e525c46da99d0370614f28940d923fb`。发布前逐文件比对了控制器、wire、提示词、原生循环和英文模板。发布入口合并了各队列的选题与失败记录逻辑，共享服务的目录及 GPU 可配置，因此整仓摘要会变。历史快照见结果页。
+- [原作者数据](https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval) 中 VStar、HR_Bench 跑完整 evaluation，Zoom_Bench、MME_RealWorld_Lite 默认固定抽取 100 题，`--full-split` 可改为全量。其余 6 个基准各 100 题。四组示例选自同一基准的 exploration，检查图片摘要与题干，保留单一匹配的正确选项。真实题面、示例和权重不在仓库中。
+- 解码 seed 与抽样 seed 分开。请求种子取 `SHA256(canonical([seed,...parts]))` 的前 4 字节大端无符号整数。题标识为 `bench:idx`，步号从 0 起。提案追加 `step,"proposal",i`（恢复 i=6），评审追加 `step,"normal",i,axis,attempt`，ReAct 追加 `step,"react"`，直接回答或兜底只追加 `"notool"` 或 `"fresh"`。T=0 首提用贪心，正温度请求按种子采样。
+- 主回复及恢复上限 10,000 tokens，N/G/S 为 4,096，T=0.1。`enable_thinking=false`。请求预算实际为 `min(上限,65536−256−输入长度)`，可用空间小于 1,024 就报错。带工具的请求走 `tool_choice=auto`，`logit_bias={147926:-100,151478:-100,30543:-100}`。模型聊天模板由服务端渲染。
+
 
 ## 部署与复现
 
@@ -66,12 +79,100 @@ done
 python -m image_mac.report results
 ```
 
-每组目录独立锁定代码、模型、题目、示例和种子。重复运行相同命令可从已提交题目继续。每题只存结果和压缩的文字轨迹。工具权重路径见 `tool/model_config.py`，本地 SAM3.1 使用配套的 SpatialClaw 环境。
+模型回答从最后一个 Answer: 后取第一行，按选项标识或文本匹配，详见 [判分逻辑](runner/runner.py)。每组目录独立锁定代码、模型、题目、示例和种子。重复运行相同命令可从已提交题目继续。每题只存结果和压缩的文字轨迹。工具权重路径见 `tool/model_config.py`，本地 SAM3.1 使用配套的 SpatialClaw 环境。
+
+### 补充题单与工具服务
+
+四个 TSV 来源及校验值在对应的 `protocol/*.json`。分别把原始文件保存为 `MMStar.tsv`、`3DSRBench.tsv`、`SEEDBench_IMG.tsv`、`MMBench_DEV_EN_V11.tsv`。脚本验证原始文件、题序、示例及输出摘要。上面的运行命令替换 bench、数据根目录、seed 和模式即可，输出目录也要区分模式。
+
+```bash
+for b in MMStar 3DSRBench SEED-Bench-Image MMBench; do
+  python scripts/prepare_tsv_cohort.py "$b" raw /path/to/cohorts
+done
+python -m unittest discover -s tests
+```
+
+本次定位使用已注册的 SpatialClaw SAM3.1 服务，需将提供 `spatial_agent` 的环境加入 PYTHONPATH。默认 `hf-sam3` 是另一后端。最近批次用 [同机 GPU 服务](deployment/server.py) 串行处理 OCR、区域深度和三种相似度，OCR 开启生成缓存。按机器实际路径设置只允许读取的图片与临时目录，服务与客户端共享文件系统、临时目录和仓库。可在一个终端启动服务，另一个终端给测评设置同一 TMPDIR 和 `MUSE_SHARED_GPU=1`。不开此开关则在进程内加载。
+
+```bash
+export TMPDIR=/path/to/scratch
+export MUSE_ALLOWED_ROOTS="/path/to/muse-data/images:/path/to/cohorts:$TMPDIR"
+CUDA_VISIBLE_DEVICES=7 python -m deployment.server
+```
 
 ## 逐阶段提示词
 
-下方为固定文本与动态字段。两版采样都使用原生工具消息，基础版补提使用 DIVERSITY，按证据缺口版逐次拼接 ALTERNATIVES 和一条 LANES。ACTION 与 BASE 用于规范动作的基础分请求。
+以下为发给聊天接口的应用层文本、工具定义和输出约束。下文折叠框是固定原文。这里先给出拼接顺序。`+` 表示字符串拼接，`\n` 表示换行，`J` 表示递归按键排序、ASCII 转义、无额外空格的紧凑 JSON。动态内容仅用占位符展示。可运行 [提示词一致性测试](tests/test_documented_prompts.py)。
 
+| 请求 | 消息顺序与额外参数 |
+|---|---|
+| 初始 H | system = ReAct / system，user = ReAct / user，然后接已执行历史。题面若已有 prompt 则原样使用，否则为题干、空行和每行 `(A) {choice}` 等。原图按 img_0、img_1 顺序附在用户消息中 |
+| ReAct | H + 原生 tools 参数，保留模型回复与调用。MaC 历史只回填已选工具函数，assistant 正文为空 |
+| no-tool / 预算兜底 | system = FRESH，user = 初始 ReAct / user 含图。无其他消息，无 tools |
+| MaC 首提 | H 含临时短评，若 step < 8 追加 user = `Action round {step+1}. ` + EARLY，记为 H′。传原生 tools |
+| 第 i 次补提，i=1…5 | H′ 后追加 user = ALTERNATIVES + 空格 + LANES[i−1] + `\n` + J(本轮已接受候选)，传原生 tools。基础版改用 DIVERSITY + `\n` + J(候选) |
+| 基础分 | H 含临时短评，追加 user = ACTION + `\nRegistered functions:\n` + J(11 个 function 对象)，若 step < 8 在同一条末尾拼 `\nAction round {step+1}. ` + EARLY。再接 user = BASE，assistant = J(动作)，`continue_final_message=true`。不传 tools |
+| N / G / S | system 与 user 见下方，传 RESPONSE_FORMAT。原图、返回像素、Planner 解释、旧短评和其他候选均不传 |
+| 恢复 | H′ 后追加 user = NATIVE_RECOVER + `\n` + J(恢复包)，传原生 tools |
+
+**工具与历史的固定格式**
+
+```text
+assistant.tool_calls = [{"id":"call_{step}_{i}","type":"function","function":{"name":"{name}","arguments":"{J(args)}"}}]
+tool (tool_call_id 对应上项) = Generated {output_id}: {description}. {formatted_data}
+user = {output_id}: {description}
+       {returned image}
+user = REVIEW + "\n" + J(该组评审)
+
+description ∈
+Zoomed in {img} at bbox_2d {bbox_2d} by {factor}x
+Cropped {img} at bbox_2d {bbox_2d}
+Localized {objects_str} in {img}
+Visualized {num_regions} regions on {img}
+```
+
+无额外数据时省略末尾的 `. {formatted_data}`。纯文字调用只返回格式化数据，键首字母大写，`{Key}: {value}` 之间用逗号和空格连接。错误可为 `Error: {error}` 或下列形式。完整分支见 [base_agent](agent/base_agent.py) 和 [mm_agent](agent/mm_agent.py)。OCR 子模型的识别指令为 `OCR:`。
+
+```text
+An error occurred when calling tool `{tool_name}`:
+{exception_type}: {exception_message}
+Traceback:
+{traceback_info}
+```
+
+**评审与恢复包的完整动态模板**
+
+```text
+N.system = N + "\n" + FORMAT
+G.system = G + "\nTool contract:\n" + J([本候选使用的各 function 对象]) + "\n" + FORMAT
+S.system = S_BASIC + "\n\n" + "\n\n".join(四组独立示例) + "\n" + FORMAT
+
+每组示例
+{stem}
+(A) {choice A}
+(B) {choice B}
+{其余选项逐行}
+Correct answer: ({letter}) {choice text}
+
+call = {"args":{...},"tool":"{name}"}
+     | {"args":{"calls":[{call},...]},"tool":"ToolGroup"}
+     | {"args":{"answer":"{letter}"},"tool":"ReturnAnswer"}
+row = {"call":{call},"group":{组首工具步号},"observation":"{实际 tool 字符串}","step":{从1起的工具步号},"success":{true|false}}
+candidate = {"call":{call},"candidate_id":"{从0起的序号}"}
+visual_access = "Planner sees original and returned images. Evaluator sees text and image references."
+
+N.user = J({"candidates":[candidate],"information":[成功 row...],"question":完整题面含答题格式,"remaining_action_rounds":20-step,"visual_access":visual_access})
+G.user = J({"candidates":[candidate],"history":[全部 row...],"prior_identical_steps":[完全匹配的步号...],"question":完整题面含答题格式,"visual_access":visual_access})
+S.user = J({"candidates":[candidate],"information":[成功 row...],"question":完整题面含答题格式,"visual_access":visual_access})
+
+grade = {"evaluation":"{sentence}","score":{-1|0|1},"suggestion":"{sentence}"} | null
+评审 = {"consistency":grade,"evidence":grade} | {"sufficiency":grade}
+恢复包 = {"candidates":[call,...],"grades":[评审,...],"trigger":"{trigger}","validation":["{错误或重复说明}",...]}
+```
+
+G 对组动作按历史同组有序调用整体比较。成功记录要求文字非空，且开头不匹配 `error`、`failed` 或 `an error occurred when calling tool`（忽略大小写）。这允许空检测结果进入 N/S。短评只在历史组的最后一个工具消息和相应图片之后插入。
+
+### 固定原文与接口定义
 
 <details>
 <summary>ReAct / system</summary>
@@ -650,5 +751,3 @@ Answer the image question using the supplied original images. Follow the respons
 ````
 
 </details>
-
-评估器 system 使用对应的 N、G 或 S_BASIC，加 FORMAT。G 追加所用工具契约，S_BASIC 追加四组示例。user 包含 question、visual_access 和一个含 candidate_id、call 的候选。N 还接收 information、remaining_action_rounds，G 接收 history、prior_identical_steps，S 接收 information。历史反馈由 REVIEW 后接该工具组的评分 JSON。恢复时 NATIVE_RECOVER 后接 trigger、candidates、grades、validation。

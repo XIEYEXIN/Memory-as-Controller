@@ -164,6 +164,8 @@ class BasicAgent(ABC):
         try:
             tool_result = tool.call(tool_args, **kwargs)
         except Exception as ex:
+            from tool.gpu_client import ToolInfrastructureError
+            if isinstance(ex, ToolInfrastructureError):raise
             exception_type = type(ex).__name__
             exception_message = str(ex)
             traceback_info = ''.join(traceback.format_tb(ex.__traceback__))

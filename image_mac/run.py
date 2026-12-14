@@ -141,10 +141,25 @@ async def run(args):
         parser='qwen3_coder_client' if args.client_parser else 'server',temperature={'notool':0.1,'react':0.7 if args.paper else 0.1,'v3-new':[0,1],'v3-lanes':[0,1]}[args.mode],budget=40000 if args.paper else 10000,thinking=False)
     if args.mode in ('v3-new','v3-lanes'):
         protocol.update(proposal='lanes' if args.mode=='v3-lanes' else 'native',
-                        review='original',decision='linear',split='evaluation',
-                        rendered_questions_sha256=hashlib.sha256(canonical([question(r) for r in samples]).encode()).hexdigest())
+                        review='original',decision='linear',split='evaluation')
+    if args.mode!='notool' and os.getenv('MUSE_SHARED_GPU')=='1':
+        from tool.gpu_client import install
+        protocol['gpu_tools']=install()
+    if args.bench in ('Zoom_Bench','MME_RealWorld_Lite') and not args.full_split:
+        import random
+        spec=json.loads((ROOT/'protocol'/(args.bench+'.json')).read_text())
+        assert args.bench==spec['bench'] and protocol['dataset_sha256']==spec['dataset_sha256']
+        picks=set(random.Random(spec['sampling_seed']).sample(range(len(samples)),100))
+        samples=[s for i,s in enumerate(samples) if i in picks]
+        assert [s['idx'] for s in samples]==spec['cohort']
+        protocol.update(sampling_seed=spec['sampling_seed'],selection='100 from official evaluation, original order')
+    if args.bench in EXTERNAL:
+        assert [str(s['idx']) for s in samples]==list(map(str,pinned['ids']))
+        protocol.update(sampling_seed=42,selection='frozen cohort in protocol/')
     if args.limit is not None:
         samples=samples[:args.limit]
+    if args.mode in ('v3-new','v3-lanes'):
+        protocol['rendered_questions_sha256']=hashlib.sha256(canonical([question(r) for r in samples]).encode()).hexdigest()
     protocol['cohort']=[s['idx'] for s in samples]
     out=args.out.resolve()
     if args.limit is not None and args.limit<1:raise ValueError('limit must be positive')
@@ -158,8 +173,7 @@ async def run(args):
     done=set()
     for f in out.glob('sample-*.json'):
         done.add(str(json.loads(f.read_text())['sample_id']))
-    if args.mode in ('v3-new','v3-lanes'):
-        done.update(str(json.loads(f.read_text())['sample_id']) for f in out.glob('unscored-*.json'))
+    done.update(str(json.loads(f.read_text())['sample_id']) for f in out.glob('unscored-*.json'))
     with tempfile.TemporaryDirectory(prefix='muse-eval-') as scratch:
         agent=ImageAgent(tool_bank=tools,model_name=args.model,base_url=args.url,api_keys=['local'],max_iterations=20,
             max_concurrent_per_key=1,memory_dir=scratch,system_template_dir=str(ROOT/'template'))
@@ -186,16 +200,17 @@ async def run(args):
                     result=await agent.act(q,images=list(map(str,imgs)),return_history=True,verbose=False,task_metadata={'dataset_id':sid})
                     answer=result['response'];forced=False
                     if not result['success']:
-                        if args.mode in ('v3-new','v3-lanes') and (
-                            answer == 'Error calling LLM: No valid recovery action'
+                        individual_failure = (
+                            answer in ('Error calling LLM: No valid recovery action', 'Error calling LLM: Incomplete ReAct reply: length', 'Error calling LLM: Incomplete no-tool reply: length')
                             or re.fullmatch(r'Error calling LLM: Image size \(\d+ pixels\) exceeds limit of \d+ pixels, could be decompression bomb DOS attack\.', answer)
                             or re.fullmatch(r'Error calling LLM: [a-z_]+: context exhausted \(\d+ input tokens\)', answer)
                             or re.fullmatch(r'Error calling LLM: absolute aspect ratio must be smaller than [0-9.]+, got [0-9.]+', answer)
-                        ):
-                            failure = out / f'unscored-{sid}.json'
-                            tmp = failure.with_suffix('.tmp')
-                            tmp.write_text(json.dumps(dict(sample_id=sid, termination=answer)))
-                            tmp.replace(failure)
+                        )
+                        if individual_failure:
+                            failed = out / f'unscored-{sid}.json'
+                            tmp = failed.with_suffix('.tmp')
+                            tmp.write_text(json.dumps(dict(sample_id=sid, termination=answer, action_rounds=0 if args.mode=='notool' else agent.turn)))
+                            tmp.replace(failed)
                             continue
                         if not answer.startswith('Maximum action iterations'):raise RuntimeError(answer)
                         if args.mode!='react':
@@ -214,6 +229,7 @@ async def run(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--full-split',action='store_true',help='Use all original Zoom or MME rows instead of the frozen 100')
     p.add_argument('--bench',choices=SPLITS,required=True)
     p.add_argument('--mode',choices=['notool','react','v3-new','v3-lanes'],required=True)
     p.add_argument('--data',type=Path,required=True);p.add_argument('--out',type=Path,required=True)

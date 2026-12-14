@@ -13,6 +13,9 @@ class ImageDecisions(unittest.TestCase):
         self.assertEqual(candidate['tool'], 'ToolGroup')
         with self.assertRaises(ValueError):
             native_action(message, {'crop': fn}, 'AB', 1)
+        mixed = [calls[0], dict(id='1',function=dict(name=ANSWER, arguments='{"answer":"A"}'))]
+        with self.assertRaisesRegex(ValueError, 'standalone'):
+            native_action(dict(tool_calls=mixed), {'crop': fn}, 'AB', 2)
         history = [message, dict(role='tool', tool_call_id='0', content='img_1'),
                    dict(role='tool', tool_call_id='1', content='An error occurred when calling tool crop')]
         a, b = observations(history)
