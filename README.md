@@ -2,14 +2,26 @@
 
 [全种子结果与近期论文基准清单](docs/evaluation/README.md) · [配对诊断](docs/diagnosis/README.md) · [137 条劣势记录](docs/diagnosis/cases.md) · [完整英文提示词](#逐阶段提示词)
 
-本分支 `image/museagent` 的当前实验入口为 **`python -m image_mac.run --mode v3-lanes --offline-tools`**。在 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具循环中，MaC 让同一模型逐次提出动作，依据历史反馈独立评审候选，再执行其中一个。`v3-new` 是早期对照。`run_muse_agent.py` 等上游入口保留供查阅。正式实验使用 Qwen3.5-9B Instruct，评估器同模型，未使用 JEV 或经验库检索。
+**方案审核**　[五组独立 v3 消融与英文提示词](docs/ablations/README.md) · [Belief-Gated MaC](docs/belief-gated/README.md) · [六种子历史成绩和代填估算](docs/evaluation/seeds.md)
+
+本分支 `image/museagent` 的 v3 对照入口为 **`python -m image_mac.run --mode v3-lanes --offline-tools`**。在 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具循环中，MaC 让同一模型逐次提出动作，依据历史反馈独立评审候选，再执行其中一个。`v3-new` 是早期对照。`run_muse_agent.py` 等上游入口保留供查阅。正式实验使用 Qwen3.5-9B Instruct，评估器同模型，未使用 JEV 或经验库检索。
+
+## ReAct 基线
+
+`--mode react` 统一使用修订协议。单次 `length` 丢弃整个残缺回复，不执行函数，记失败一步。把以下 user 反馈交给下一轮，步号与请求种子一起更新。第 20 步后只用原题和原图走一次独立 no-tool，提示、解码种子及温度和 no-tool 一致。工具组最多执行剩余步数。兜底本身截断仍记失败。`--paper` 只覆盖常规生成的温度及长度，也采用这两项处理。
+
+```text
+The previous action failed because the response reached the generation length limit. No tool was executed and no observation was produced. Choose the next action using the existing evidence. Keep your response concise.
+```
+
+后续正式基线只认 `on_length=failed_step_feedback` 与 `on_limit=fresh_with_notool_seed` 同时存在的协议。历史实测和 no-tool 代填估算仅供诊断，使用新目录重跑。MaC v3-lanes 对照保持原样。五组消融与 BG-MaC 目前是供审核的设计。
 
 ## 一道题怎么运行
 
 | 入口 | 每次决策 | 终止 |
 |---|---|---|
 | `notool` | 原图与题目一次生成，T=0.1 | 提取 `Answer:` 后的答案，动作轮数记 0 |
-| `react` | 原生图文历史 → T=0.1 生成 → 工具反馈回到下一轮 | 无工具调用则结束，预算耗尽按原生 limit 记分 |
+| `react` | 原生图文历史 → T=0.1 生成 → 工具反馈回到下一轮 | 默认截断反馈后继续，预算耗尽用同种子 no-tool。旧表保留原始 limit |
 | `v3-lanes` | 同一状态下首提 T=0，后续各 T=1，分五个方向尝试补证 | 只提交最终选中的终答，恢复也可直接提交 |
 | `v3-new` | 同样的温度和上限，补提统一用 DIVERSITY，补提返回 NO_ALTERNATIVE 即停 | 同上 |
 
