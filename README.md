@@ -2,9 +2,15 @@
 
 [全种子结果与近期论文基准清单](docs/evaluation/README.md) · [配对诊断](docs/diagnosis/README.md) · [137 条劣势记录](docs/diagnosis/cases.md) · [完整英文提示词](#逐阶段提示词)
 
-**方案审核**　[五组独立 v3 消融与英文提示词](docs/ablations/README.md) · [Belief-Gated MaC](docs/belief-gated/README.md) · [六种子历史成绩和代填估算](docs/evaluation/seeds.md)
+**方案审核**　[v3-lanes 新版 Planner、逐候选评审和恢复完整输入输出](docs/v3-lanes/README.md) · [五组独立 v3 消融与英文提示词](docs/ablations/README.md) · [Belief-Gated MaC](docs/belief-gated/README.md) · [六种子历史成绩和代填估算](docs/evaluation/seeds.md)
 
 本分支 `image/museagent` 的 v3 对照入口为 **`python -m image_mac.run --mode v3-lanes --offline-tools`**。在 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具循环中，MaC 让同一模型逐次提出动作，依据历史反馈独立评审候选，再执行其中一个。`v3-new` 是早期对照。`run_muse_agent.py` 等上游入口保留供查阅。正式实验使用 Qwen3.5-9B Instruct，评估器同模型，未使用 JEV 或经验库检索。
+
+## ReAct 与 v3-lanes 共用的新版提示词
+
+新版按工具说明、题目与图片、完整历史、本轮输出要求排列。v3-lanes 保留选中工具的原始文字，并在最近两组真实反馈后临时附评分、评价与建议。评审输入仅含题目与选项、相应历史和一个待评动作。下方原版提示词仍对应未开启新版开关的对照。
+
+用 `python -m scripts.preview_react "$MODEL_PATH/chat_template.jinja" "$PREVIEW_DIR"` 生成共用模板。vLLM 启动时增加 `--chat-template "$PREVIEW_DIR/react.jinja"`，在 ReAct 或 v3-lanes 的评测命令中加 `--schema-last` 并指定独立输出目录。未开启开关时沿用原流程。
 
 ## ReAct 基线
 

@@ -18,6 +18,7 @@ class Wire:
         self.model=model
         self.mm_kwargs={}
         self.parser=None
+        self.schema_last=False
         self.emit=emit
 
     async def post(self,path,body):
@@ -29,9 +30,21 @@ class Wire:
         response.raise_for_status()
         return response.json()
 
+    async def verify_ordered_template(self):
+        # A stock Qwen template ignores the flag and would duplicate the XML instructions.
+        tool=dict(type='function', function=dict(name='ocr', parameters={'type':'object'}))
+        body=dict(messages=[dict(role='user',content='Check.')],tools=[tool],tool_choice='auto',
+                  add_generation_prompt=True,chat_template_kwargs={'enable_thinking':False})
+        normal=(await self.post('/tokenize',body))['tokens']
+        body['chat_template_kwargs']=dict(enable_thinking=False,muse_schema_last=True)
+        ordered=(await self.post('/tokenize',body))['tokens']
+        if len(ordered)>=len(normal):
+            raise ValueError('Server lacks the MuSE schema-last template. Use the generated --chat-template.')
+
     async def generation(self,messages,temperature,seed,budget,stage,*,schema=None,tools=None,n=1):
         body=dict(messages=messages,chat_template_kwargs={'enable_thinking':False})
         if tools:
+            if self.schema_last:body['chat_template_kwargs']['muse_schema_last']=True
             body.update(tools=tools,tool_choice='auto')
         tokens=(await self.post('/tokenize',dict(body,add_generation_prompt=True)))['tokens']
         available=65536-256-len(tokens)

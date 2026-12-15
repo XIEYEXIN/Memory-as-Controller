@@ -14,7 +14,7 @@ from agent.mm_agent import MultimodalAgent
 from api.vision_utils import build_multimodal_message
 from runner.runner import make_options, evaluate_answer, extract_answer
 from runner.task_instructions import get_task_instruction
-from . import prompts
+from . import prompts, ordered
 from .controller import ANSWER, Selector, feedback_history
 from .data import REVISION,SPLITS,rows,metadata,verified,EXTERNAL
 from .wire import Wire,canonical,stable_seed
@@ -92,6 +92,10 @@ class ImageAgent(MultimodalAgent):
             if end != 'stop' or not reply.get('content'):
                 raise ValueError(f'Incomplete no-tool reply: {end}')
             return {'answer': reply['content'], 'tool_calls': []}
+        if getattr(self, 'schema_last', False):
+            messages = ordered.ordered_context(messages)
+            if self.mode == 'react':
+                messages.append(dict(role='user',content=ordered.OUTPUT))
         if self.mode=='react':
             msg,end=await self.wire.generation(messages,0.7 if self.paper else 0.1,
                 stable_seed(self.decode_seed,self.sample,step,'react'),40000 if self.paper else 10000,'react',tools=tools)
@@ -111,7 +115,7 @@ class ImageAgent(MultimodalAgent):
         actions=call['args']['calls'] if call['tool']=='ToolGroup' else [call]
         functions=[dict(id=f'call_{step}_{i}',type='function',function=dict(name=a['tool'],arguments=canonical(a['args']))) for i,a in enumerate(actions)]
         self.selected.append((functions[-1]['id'],review))
-        return dict(answer='',tool_calls=functions)
+        return dict(answer=self.selector.selected_text,tool_calls=functions)
     def _call_tool(self,tool_name,arguments):
         result=super()._call_tool(tool_name,arguments)
         if isinstance(result,dict):
@@ -132,6 +136,15 @@ def source_hash():
 
 
 async def run(args):
+    schema_last = getattr(args, 'schema_last', False)
+    if schema_last:
+        if args.mode not in ('react','v3-lanes'):
+            raise ValueError('--schema-last supports react and v3-lanes only')
+        probe = Wire(args.url,args.model,lambda *args, **kwargs: None)
+        try:
+            await probe.verify_ordered_template()
+        finally:
+            await probe.http.aclose()
     revision = EXTERNAL.get(args.bench, REVISION)
     files=metadata(args.data,revision)
     for split in ('evaluation','exploration'):
@@ -156,6 +169,8 @@ async def run(args):
         model=args.model,benchmark=args.bench,decode_seed=args.seed,profile='paper' if args.paper else 'aligned',
         tools=tools,localization=os.getenv('MUSE_LOCALIZER','hf-sam3') if 'localize_objects' in tools else None,max_iterations=20,mode=args.mode,backend='vlm',examples_sha256=hashlib.sha256(qa.encode()).hexdigest(),
         parser='qwen3_coder_client' if args.client_parser else 'server',temperature={'notool':0.1,'react':0.7 if args.paper else 0.1,'v3-new':[0,1],'v3-lanes':[0,1]}[args.mode],budget=40000 if args.paper else 10000,thinking=False)
+    if schema_last:
+        protocol['profile'] += '/schema-last'
     if args.mode in ('v3-new','v3-lanes'):
         protocol.update(proposal='lanes' if args.mode=='v3-lanes' else 'native',
                         review='original',decision='linear',split='evaluation')
@@ -201,7 +216,7 @@ async def run(args):
             from transformers import AutoTokenizer
             from vllm.tool_parsers.qwen3coder_tool_parser import Qwen3CoderToolParser
             parser=Qwen3CoderToolParser(AutoTokenizer.from_pretrained(args.client_parser,local_files_only=True))
-        agent.mode=args.mode;agent.paper=args.paper;agent.decode_seed=args.seed
+        agent.schema_last=schema_last;agent.mode=args.mode;agent.paper=args.paper;agent.decode_seed=args.seed
         for row in samples:
             sid=str(row['idx'])
             if sid in done:continue
@@ -213,8 +228,9 @@ async def run(args):
                 agent.memory_dir=sample_dir
                 def emit(event,**fields):
                     trace.write(json.dumps(dict(event=event,**fields),ensure_ascii=False)+'\n');trace.flush()
-                wire=Wire(args.url,args.model,emit);agent.wire=wire;wire.parser=parser
-                agent.selector=Selector(wire,args.mode,args.seed,agent.sample,q,make_options(row['choices'])[0],qa)
+                wire=Wire(args.url,args.model,emit);agent.wire=wire;wire.parser=parser;wire.schema_last=schema_last
+                agent.selector=Selector(wire,args.mode,args.seed,agent.sample,ordered.without_format(q) if schema_last else q,
+                                        make_options(row['choices'])[0],qa,schema_last=schema_last)
                 try:
                     result=await agent.act(q,images=list(map(str,imgs)),return_history=True,verbose=False,task_metadata={'dataset_id':sid})
                     answer=result['response'];forced=False
@@ -262,6 +278,7 @@ async def run(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--schema-last', action='store_true', help='Put response instructions after history (ReAct or v3-lanes, ordered Qwen template required)')
     p.add_argument('--full-split',action='store_true',help='Use all original Zoom or MME rows instead of the frozen 100')
     p.add_argument('--bench',choices=SPLITS,required=True)
     p.add_argument('--mode',choices=['notool','react','v3-new','v3-lanes'],required=True)

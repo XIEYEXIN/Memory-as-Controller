@@ -7,6 +7,7 @@ from statistics import mean
 import jsonschema
 
 from . import prompts as p
+from .ordered import lane_request
 from .wire import canonical,stable_seed
 
 ANSWER='ReturnAnswer'
@@ -94,7 +95,9 @@ def trigger(calls,grades):
     return None
 
 class Selector:
-    def __init__(self,wire,version,seed,question_id,question,letters,examples):
+    def __init__(self,wire,version,seed,question_id,question,letters,examples,*,schema_last=False):
+        self.schema_last=schema_last
+        self.selected_text=""
         self.wire=wire
         self.version=version
         self.seed=seed
@@ -148,32 +151,37 @@ class Selector:
         return dict(await asyncio.gather(*(review(a) for a in axes)))
 
     async def choose(self,history,context,tools,step,remaining):
+        self.selected_text=""
         schemas={t['function']['name']:t['function'] for t in tools}
         instructions=p.ACTION+'\nRegistered functions:\n'+canonical(list(schemas.values()))
         if step<8:instructions+=f'\nAction round {step+1}. '+p.EARLY
         context=[*context,dict(role='user',content=instructions)]
         calls=[];errors=[]
         native_context=context[:-1]
-        if step<8:
+        if step<8 and not self.schema_last:
             native_context=[*native_context,dict(role='user',content=f'Action round {step+1}. '+p.EARLY)]
-        async def native(hint,temp,idx):
+        texts=[]
+        async def native(hint,temp,idx,packet=None):
+            if self.schema_last:
+                hint=lane_request(step,idx,calls,packet)
             inp=[*native_context,dict(role='user',content=hint)] if hint else native_context
             message,end=await self.wire.generation(inp,temp,stable_seed(self.seed,self.qid,step,'proposal',idx),10000,'native_planner',tools=tools)
             if end not in ('stop','tool_calls'):raise ValueError('Incomplete native proposal: '+end)
-            return native_action(message,schemas,self.letters,remaining)
-        def keep(candidate):
+            return native_action(message,schemas,self.letters,remaining),message.get("content") or ""
+        def keep(candidate,text):
             if candidate in calls:
                 errors.append('duplicate')
             else:
                 calls.append(candidate)
+                texts.append(text)
 
         for i in range(6):
             hint = ''
-            if i:
+            if i and not self.schema_last:
                 instruction = p.DIVERSITY if self.proposal == 'native' else p.ALTERNATIVES+' '+p.LANES[i-1]
                 hint = instruction+'\n'+canonical(calls)
             try:
-                candidate=await native(hint,1. if i else 0.,i)
+                candidate,text=await native(hint,1. if i else 0.,i)
             except (ValueError,TypeError,jsonschema.ValidationError) as exc:
                 errors.append(str(exc)[:250])
                 continue
@@ -182,7 +190,7 @@ class Selector:
                     break
                 errors.append('No alternative for this approach')
                 continue
-            keep(candidate)
+            keep(candidate,text)
             if len(calls)==4:
                 break
         records=observations(history)
@@ -198,10 +206,12 @@ class Selector:
         if reason:
             packet=dict(trigger=reason,candidates=calls,grades=grades,validation=errors)
             try:
-                repair=await native(p.NATIVE_RECOVER+'\n'+canonical(packet),0.5,6)
+                repair,text=await native(p.NATIVE_RECOVER+'\n'+canonical(packet),0.5,6,packet)
                 if repair is None:raise ValueError('Empty recovery action')
             except (ValueError,TypeError,jsonschema.ValidationError) as exc:
                 raise ValueError('No valid recovery action') from exc
             self.wire.emit('recovery', calls=[repair], selected=0, rescored=False)
+            if self.schema_last:self.selected_text=text
             return repair, None
+        if self.schema_last:self.selected_text=texts[initial]
         return win,review
