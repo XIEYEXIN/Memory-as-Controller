@@ -2,9 +2,9 @@
 
 [历史成绩](docs/evaluation/seeds.md) · [基准与数据](docs/evaluation/README.md) · [配对诊断](docs/diagnosis/README.md) · [轨迹复核](docs/diagnosis/cases.md) · [历史研究分析](docs/analysis/README.md)
 
-分支 `image/museagent` 使用 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具、图片编号和执行循环。六个入口共用 Qwen3.5-9B Instruct、题单和解码种子。历史结果来自旧协议，不用于表示本次消融的表现。
+分支 `image/museagent` 使用 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具、图片编号和执行循环。七个入口共用 Qwen3.5-9B Instruct、题单和解码种子。历史结果来自旧协议，不用于表示本次消融的表现。
 
-## 三个对照与三个独立消融
+## 三个对照与四个独立消融
 
 - **[No-tool](#no-tool)** · `notool`。原始图片、问题和选项 → 一次作答。T=0.1，动作轮数为 0。
 - **[ReAct](docs/react/README.md)** · `react`。每次生成一个 JSON 工具调用或一个答案。T=0.1。
@@ -12,8 +12,9 @@
 - **[消融 1 · 固定方向多采样](docs/ablations/v3-fixed/README.md)** · `v3-fixed`。用固定的工具类别约束四次补提，保留自由首提和一次自由补提。所有候选均由模型提出。
 - **[消融 2 · 程序校验 G](docs/ablations/v3-program-g/README.md)** · `v3-program-g`。在 v3-lanes 的候选池上做合法性与重复过滤，只让模型评 N 和 S。
 - **[消融 3 · 联合四档 N 与加权决策](docs/ablations/v3-joint-n/README.md)** · `v3-joint-n`。在 v3-lanes 的候选池上联合评 N，保留逐项模型 G 和 S，提高工具评审的决策权重。
+- **[消融 4 · 终答复核](docs/ablations/v3-stop/README.md)** · `v3-stop`。用证据缺口检查替换普通候选的 S。混合池逐个复核答案。纯答案池先用基础分选出一个答案，再决定是否单独提一次工具。
 
-三个消融分别与 v3-lanes 比较，互不叠加。消融 3 将联合输入、四档评分和调权放在一组，不能据此单独估计其中任一项的效果。
+四个消融分别与 v3-lanes 比较，互不叠加。消融 3 将联合输入、四档评分和调权放在一组，不能据此单独估计其中任一项的效果。
 
 ## No-tool
 
@@ -25,7 +26,7 @@ system 使用 FRESH，user 包含原始图片、图片编号、问题、选项�
 
 ## MaC 的提案与决策
 
-四个 MaC 版本的首提 T=0，之后 T=1。每次只提一项，最多六次提案，四个不同合法候选即停。放弃当前方向不会终止整轮。未选候选不执行。
+五个 MaC 版本的首提 T=0，之后 T=1。每次只提一项，最多六次提案，四个不同合法候选即停。放弃当前方向不会终止整轮。未选候选不执行。
 
 **v3-lanes** 的五次补提依次检查目标或缺失观察、换区域或测量、是否足以作答、独立核验、其他遗漏路径。
 
@@ -45,7 +46,7 @@ system 使用 FRESH，user 包含原始图片、图片编号、问题、选项�
 2. **提案**　每次只使用已经执行的历史。本轮已入池候选另列为未执行动作。跳过方向和短评不改变实际工具步数。
 3. **解析与过滤**　无工具的回复从末尾 `Answer: A` 等取选项，内部表示为 `ReturnAnswer`。检查工具名、参数 JSON Schema、组大小与选项范围。多个原生函数合成一个 `ToolGroup`，禁止组中混入 ReturnAnswer。按解析后整项相等去重，组内顺序有影响。消融 2 在提案结束后额外检查历史重复与执行前提，排除整项后不补采。
 4. **同前缀重算基础分**　多候选时，在相同图文消息后接 ACTION、函数说明和 BASE。逐候选将规范 JSON 作为未结束的 assistant 尾部，用 `prompt_logprobs` 一次读取该动作各位置真实 token 的条件 logprob。核验切分边界、前缀 token 完全一致、数值有限。取后缀均值，排除解释、补提方向和其余候选。K 个候选发 K 条评分请求，单候选令 z=0 并照常评审。
-5. **评审**　v3-lanes、v3-fixed 对每项工具分别请求 N 和 G。v3-program-g 只对通过程序校验的工具逐项请求 N。v3-joint-n 一次向 N 提交所有工具，模型 G 仍逐项请求。每个工具组共用一份评价。四种方法对每个答案单独请求 S。每个评审项最多两次，失败记 null。评审并发上限 2。
+5. **评审**　v3-lanes、v3-fixed 对每项工具分别请求 N 和 G。v3-program-g 只对通过程序校验的工具逐项请求 N。v3-joint-n 一次向 N 提交所有工具，模型 G 仍逐项请求。每个工具组共用一份评价。以上四种方法对每个答案单独请求 S。v3-stop 沿用逐项 N/G，答案走缺口检查。每个评审项最多两次，失败记 null。评审并发上限 2。
 6. **初选、恢复、执行**　按下式排序。如果触发恢复，给原生模型本轮候选、评审与校验错误，T=0.5 只重提一次。合法 R 直接执行，不和旧候选比较、不重评、不递归。无有效 R 记失败。只执行最后选中的动作。下一轮仅在最近两组已选工具的实际反馈后临时附对应短评。恢复组占一个位置且无短评。
 7. **预算**　环境最多 20 个工具步，一次组调用消耗组内函数数目。记录的动作轮数按一次提交的一组调用或一次终答计 1。MaC 耗尽工具预算才以 FRESH 和初始用户消息另答，标记 forced。恢复终答计正常提交。网络或服务故障应从断点恢复，题级错误保留在分母。
 
@@ -73,15 +74,21 @@ $$
 d_i=z_i+3(0.75N_i+0.25G_i)=z_i+2.25N_i+0.75G_i.
 $$
 
-某轴失败时只计有效项，不重新分配缺失权重。四种方法的答案始终使用 $z_i+2S_i$。例如 N=−1 且 G=+1 时，原版对工具的修正量为 0，消融 3 为 −1.5。N=G=+1 时，修正量由 +2 提至 +3。权重为开发初值。
+某轴失败时只计有效项，不重新分配缺失权重。上述四种方法的普通答案使用 $z_i+2S_i$。例如 N=−1 且 G=+1 时，原版对工具的修正量为 0，消融 3 为 −1.5。N=G=+1 时，修正量由 +2 提至 +3。权重为开发初值。
 
 代码直接取最大值，修正量相同看基础分，总分再同分取先提出的一项。普通轮可以只有一个合法动作。恢复按代码顺序检查空池、全池所有适用轴都有效且均为 −1、纯终答池且每项至少一个 −1。当前答案只有 S，第三项已经被第二项覆盖。缺分不会满足全负。
+
+**消融 4** 用无示例的缺口评估器替换 S，保留 v3-lanes 原生提案和 N、G。
+
+- 混合池逐项复核答案。要求补查的答案不参加本轮排序。允许提交时按 $z_i+2$ 参与排序，复核缺失时只用 $z_i$。若所有答案均被否决且所有工具均为双负，沿用普通恢复。该自由恢复可直接返回答案。
+- 纯答案池只在已入池答案中取 $z_i$ 最高项。允许提交或复核缺失时保留它。要求补查时强制 Planner 生成一个工具，经 N、G 双 +1 才执行，否则提交暂定答案。每题最多额外提一次工具，已补查或剩余不足两步时跳过纯答案复核。该路径不触发自由恢复。
+- 纯工具池和空池沿用普通选择与恢复。完整输入、输出和算例见[终答复核](docs/ablations/v3-stop/README.md)。
 
 ### 复核与配置
 
 - [控制器](image_mac/controller.py) · [完整提示词常量](image_mac/prompts.py) · [请求、随机种子和 logprob](image_mac/wire.py) · [运行入口及四组示例](image_mac/run.py) · [工具及图像历史](agent/mm_agent.py) · [题单与摘要](protocol/)
-- [原作者数据](https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval) 中 VStar、HR_Bench 跑完整 evaluation，Zoom_Bench、MME_RealWorld_Lite 默认固定抽取 100 题，`--full-split` 可改为全量。其余 6 个基准各 100 题。四组示例选自同一基准的 exploration，检查图片摘要与题干，保留单一匹配的正确选项。消融文档展示 HR-Bench 的四组独立提示示例。评测题面和权重保留在本地。
-- 解码 seed 与抽样 seed 分开。请求种子取 `SHA256(canonical([seed,...parts]))` 的前 4 字节大端无符号整数。题标识为 `bench:idx`，步号从 0 起。提案追加 `step,"proposal",i`（恢复 i=6），独立评审追加 `step,"normal",i,axis,attempt`，联合 N 追加 `step,"normal","joint_evidence",attempt`，ReAct 追加 `step,"react"`，直接回答或兜底只追加 `"notool"` 或 `"fresh"`。T=0 首提用贪心，正温度请求按种子采样。
+- [原作者数据](https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval) 中 VStar、HR_Bench 跑完整 evaluation，Zoom_Bench、MME_RealWorld_Lite 默认固定抽取 100 题，`--full-split` 可改为全量。其余 6 个基准各 100 题。四组示例选自同一基准的 exploration，检查图片摘要与题干，保留单一匹配的正确选项。前三项消融展示 HR-Bench 的四组独立提示示例。v3-stop 不加载参考问答。评测题面和权重保留在本地。
+- 解码 seed 与抽样 seed 分开。请求种子取 `SHA256(canonical([seed,...parts]))` 的前 4 字节大端无符号整数。题标识为 `bench:idx`，步号从 0 起。提案追加 `step,"proposal",i`（恢复 i=6），独立评审追加 `step,"normal",i,axis,attempt`，联合 N 追加 `step,"normal","joint_evidence",attempt`，缺口复核追加 `step,"normal",i,"answer_gap",attempt`，强制补查提案追加 `step,"gap_tool"`，补查评审追加 `step,"gap_tool",0,axis,attempt`，ReAct 追加 `step,"react"`，直接回答或兜底只追加 `"notool"` 或 `"fresh"`。T=0 首提用贪心，正温度请求按种子采样。
 - 主回复及恢复上限 10,000 tokens，N/G/S 为 4,096，T=0.1。`enable_thinking=false`。请求预算实际为 `min(上限,65536−256−输入长度)`，可用空间小于 1,024 就报错。带工具的请求走 `tool_choice=auto`，`logit_bias={147926:-100,151478:-100,30543:-100}`。模型聊天模板由服务端渲染。
 
 
@@ -98,7 +105,7 @@ CUDA_VISIBLE_DEVICES=0 PORT=8000 bash scripts/serve_image_model.sh --chat-templa
     --long-prefill-token-threshold 2112 --gpu-memory-utilization 0.60
 ```
 
-四个 MaC 入口启动前会校验聊天模板。ReAct 和 No-tool 也能复用同一服务。每次调用 `python -m image_mac.run` 只运行指定的一个模式。更换模式时同步更换输出目录。
+五个 MaC 入口启动前会校验聊天模板。ReAct 和 No-tool 也能复用同一服务。每次调用 `python -m image_mac.run` 只运行指定的一个模式。更换模式时同步更换输出目录。
 
 VStar 与 HR_Bench 用原作者的目录。外部基准需要 PyArrow 和 Pillow，从下列版本下载 Parquet，保留子目录结构。脚本核对冻结题单与文件摘要。
 
@@ -144,9 +151,9 @@ CUDA_VISIBLE_DEVICES=7 python -m deployment.server
 
 ## 逐阶段提示词
 
-下方给出固定文本与输出约束。完整拼接示例见 [ReAct](docs/react/README.md)、[v3-lanes](docs/v3-lanes/README.md) 和[三个消融](docs/ablations/README.md)。J 表示按键排序的紧凑 JSON。
+下方给出固定文本与输出约束。完整拼接示例见 [ReAct](docs/react/README.md)、[v3-lanes](docs/v3-lanes/README.md) 和[四个消融](docs/ablations/README.md)。J 表示按键排序的紧凑 JSON。
 
-- No-tool 使用 FRESH 和 No-tool / user。两个 Planner 都将答题格式放在历史之后。ReAct 用纯文本工具定义和单 JSON 指令。MaC 通过原生 tools 接口传入相同工具定义。
+- No-tool 使用 FRESH 和 No-tool / user。两个 Planner 都将答题格式放在历史之后。ReAct 用纯文本工具定义和单 JSON 指令。MaC 常规提案通过原生 tools 接口传入相同工具定义。v3-stop 的强制补查单独使用纯文本工具定义和单工具 JSON 约束。
 - MaC 每次提案先写当前步号，再写提案指令，补提时附本轮未执行的动作列表，末尾给出输出要求。受限请求不含终答格式，补提允许 NO_ALTERNATIVE。恢复只有一次，使用本轮的候选、评分和错误。
 - 计算基础分时，在相同历史后追加 ACTION、Registered functions 和完整函数定义，再接 BASE 和规范动作后缀。评审不接收补提方向或基础分。只有联合 N 能同时看到其他工具候选。
 
@@ -177,7 +184,7 @@ Traceback:
 
 **逐项评审与恢复包的动态模板**
 
-消融 2 省略 G。消融 3 的 N 改用下方联合输入，G、S 沿用逐项模板。
+消融 2 省略 G。消融 3 的 N 改用下方联合输入，G、S 沿用逐项模板。消融 4 替换 S，输入见下方独立模板。
 
 ```text
 N.system = N_VISUAL + "\n" + FORMAT
@@ -213,6 +220,57 @@ G 对组动作按历史同组有序调用整体比较。错误和警告字段按
 **消融 3 的联合 N**
 
 system 为 JOINT_N。user 与单项 N 共用同一批历史附件和文字，candidates 仅列工具项，沿用池内 ID。纯终答池跳过此请求。返回等级按 ID 回填，不按数组顺序。漏评、重复 ID 或格式无效的项单独补评一次。只有选中工具的 level、映射后的 score、评价及建议与该工具的 G 短评一起出现在后续两组历史里。
+
+**消融 4 的缺口检查与补查提案**
+
+新 S 不使用 FORMAT 或参考示例。补查时将 11 个工具契约以文本放在原 system 的前面。保留原图、题目和本轮前已执行的真实历史。补查输出约束随工具注册表生成。[完整评审请求与输出约束](docs/ablations/v3-stop/README.md#3-逐项评审) · [强制提案拼接与完整 Schema](docs/ablations/v3-stop/README.md#7-强制补查)
+
+```text
+S.system = GAP_REVIEW
+S.user = 附件 + J({"question":题干与选项,"candidates":[candidate],"information":[全部成功记录...],"available_image_ids":[可用图片编号...],"available_tools":[各 function 对象...],"remaining_action_rounds":20-step})
+gap = {"check":true|false,"evaluation":"{sentence}","gap":"{sentence}"|null,"tool":"{name}"|null}
+补查末条 user = "Action round {step+1}." + "\n\n" + GAP_FORCE + "\n\n" + J({"evaluation":评价,"gap":待查事实,"suggested_tool":建议工具名}) + "\n\n" + GAP_OUTPUT
+```
+
+<details>
+<summary>GAP_REVIEW</summary>
+
+````text
+Decide whether to delay this proposed answer for one concrete tool check.
+Use the question, options, proposed answer, successful calls and their feedback, available image IDs, tool contracts and remaining steps.
+Inspect what the returned views actually show, including whether the relevant target is visible and legible.
+Request a check only if a specific unresolved visual fact could change the answer and one available tool can use the current inputs to test it before the budget runs out.
+Allow submission if the evidence suffices, no useful check is feasible, or the proposed check would merely repeat an observation. Missing text alone does not establish a visual gap. A partial view does not invalidate observations from other views.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+Never recommend another answer or assume an unexecuted result. Return exactly one JSON object with check, evaluation, gap and tool.
+Give one concise English sentence in evaluation. For check=true, state one testable fact in gap as one concise English sentence and name one registered function in tool. For check=false, set gap and tool to null. Each sentence must end with a period and use at most 18 words and 140 characters.
+````
+
+</details>
+
+<details>
+<summary>GAP_FORCE</summary>
+
+````text
+## One additional observation
+
+A reviewer requested a check. The review may be mistaken and is not an observation.
+Use the question, images and actual results to propose exactly one tool call testing the missing fact. The suggested tool is optional. Use only available inputs.
+````
+
+</details>
+
+<details>
+<summary>GAP_OUTPUT</summary>
+
+````text
+## Response format
+
+Return only one JSON object with exactly two fields: "tool" and "args".
+Use a registered function name and its execution arguments. Do not give a final answer, a list, an explanation or NO_ALTERNATIVE.
+````
+
+</details>
 
 ### 固定原文与接口定义
 

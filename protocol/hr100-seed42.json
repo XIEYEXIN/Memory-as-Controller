@@ -112,7 +112,8 @@
     "v3-lanes",
     "v3-fixed",
     "v3-program-g",
-    "v3-joint-n"
+    "v3-joint-n",
+    "v3-stop"
   ],
   "tools": "offline eleven; no external search or equation API",
   "evaluator": "self VLM",

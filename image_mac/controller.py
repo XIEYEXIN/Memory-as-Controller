@@ -6,12 +6,12 @@ from statistics import mean
 
 import jsonschema
 
-from . import fixed, joint_n, program_g, prompts as p
+from . import fixed, joint_n, program_g, stop, prompts as p
 from .ordered import lane_request
 from .review_history import project
 from .wire import canonical,stable_seed
 
-MAC_MODES = ('v3-lanes', 'v3-fixed', 'v3-program-g', 'v3-joint-n')
+MAC_MODES = ('v3-lanes', 'v3-fixed', 'v3-program-g', 'v3-joint-n', 'v3-stop')
 ANSWER='ReturnAnswer'
 def parse_action(text,schemas,letters):
     text=text.strip()
@@ -114,6 +114,7 @@ class Selector:
             raise ValueError(f'Unknown MaC version: {version}')
         self.version = version
         self.fixed = version == 'v3-fixed'
+        self.checked_gap = False
         self.statuses=[]
         self.seed=seed
         self.qid=question_id
@@ -125,6 +126,8 @@ class Selector:
     async def grade(self,call,schemas,history,step,remaining,phase,index):
         view = history
         history = view.history
+        if call['tool'] == ANSWER and self.version == 'v3-stop':
+            return await stop.review(self,call,schemas,view,step,remaining,index)
         if call['tool'] == ANSWER:
             axes = ['sufficiency']
         elif self.version == 'v3-program-g':
@@ -230,6 +233,8 @@ class Selector:
             calls,texts = accepted,accepted_texts
 
         z=await self.wire.logits(context,calls) if len(calls)>1 else [0.]*len(calls)
+        if self.version=='v3-stop' and calls and all(c['tool']==ANSWER for c in calls):
+            return await stop.terminal_pool(self,native_context,schemas,records,step,remaining,calls,texts,z,errors)
         reviews = [self.grade(c,schemas,records,step,remaining,'normal',i) for i,c in enumerate(calls)]
         if self.version == 'v3-joint-n':
             candidates = [(i,c) for i,c in enumerate(calls) if c['tool'] != ANSWER]
@@ -239,10 +244,13 @@ class Selector:
                 grades[i]['evidence'] = row
         else:
             grades = await asyncio.gather(*reviews)
-        combined = [base + adjustment(self.version,row) for base,row in zip(z,grades)]
-        initial = max(range(len(combined)), key=combined.__getitem__) if calls else None
+        if self.version == 'v3-stop':
+            combined,initial,reason = stop.rank(calls,z,grades,adjustment,trigger)
+        else:
+            combined = [base + adjustment(self.version,row) for base,row in zip(z,grades)]
+            initial = max(range(len(combined)), key=combined.__getitem__) if calls else None
+            reason=trigger(calls,grades)
         win,review=(calls[initial],grades[initial]) if calls else (None,None)
-        reason=trigger(calls,grades)
         self.wire.emit('pool',calls=calls,checks=errors,base=z,grades=grades,combined=combined,initial=initial,recovery=reason)
         if reason:
             packet=dict(trigger=reason,candidates=calls,grades=grades,validation=errors)

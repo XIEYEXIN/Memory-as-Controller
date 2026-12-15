@@ -160,7 +160,7 @@ async def run(args):
     if len(samples)!=SPLITS[args.bench]:raise ValueError('Unexpected split size')
     ids=[str(r['idx']) for r in samples]
     if len(ids)!=len(set(ids)):raise ValueError('Duplicate IDs in evaluation')
-    qa=examples(args.data,args.bench,samples) if args.mode in MAC_MODES else ''
+    qa=examples(args.data,args.bench,samples) if args.mode in MAC_MODES and args.mode!='v3-stop' else ''
     tools = [] if args.mode == 'notool' else (LOCAL if args.local_tools else OFFLINE if args.offline_tools else TOOLS)
     if tools == TOOLS and not all(os.environ.get(k) for k in ('GOOGLE_SEARCH_API_KEY','WOLFRAM_ALPHA_API_KEYS')):
         raise ValueError('The 13-tool profile requires Serper and Wolfram Alpha keys')
@@ -176,7 +176,10 @@ async def run(args):
     if args.mode in MAC_MODES:
         protocol.update(proposal='fixed' if args.mode=='v3-fixed' else 'lanes',
                         review='returned_images',decision='linear',split='evaluation')
-    if args.mode == 'v3-program-g':
+    if args.mode == 'v3-stop':
+        protocol.update(s='answer_gap',decision='mixed_veto_or_terminal_base',max_extra_checks=1,
+                        extra_check='single_json_both_positive',review_examples=0)
+    elif args.mode == 'v3-program-g':
         protocol.update(g='program_filter',n='independent',decision='2N_or_2S')
     elif args.mode == 'v3-joint-n':
         protocol.update(g='independent',n='joint_four_levels',decision='weighted',

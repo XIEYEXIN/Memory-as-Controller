@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 import jinja2
-from image_mac import fixed, joint_n, prompts, react_json
+from image_mac import fixed, joint_n, prompts, react_json, stop
 from image_mac.run import OFFLINE, question
 from tool.base_tool import TOOL_REGISTRY
 
@@ -19,6 +19,11 @@ class PromptAppendix(unittest.TestCase):
         for key in ('ALTERNATIVES', 'ACTION', 'BASE',
                     'N_VISUAL', 'G_STATUS', 'S_VISUAL', 'FORMAT', 'REVIEW', 'FRESH'):
             self.assertEqual(blocks[key], getattr(prompts, key), key)
+        stop_doc = (ROOT/'docs/ablations/v3-stop/README.md').read_text()
+        for key,value in [('GAP_REVIEW',stop.RUBRIC),('GAP_FORCE',stop.FORCE),('GAP_OUTPUT',stop.OUTPUT)]:
+            self.assertEqual(blocks[key], value)
+            self.assertIn(value, stop_doc)
+        self.assertNotIn(prompts.S_VISUAL, stop_doc)
         self.assertEqual(blocks['JOINT_N'], joint_n.RUBRIC)
         self.assertEqual(json.loads(blocks['JOINT_N_SCHEMA · 工具 ID 0 和 2']), joint_n.response_format(['0','2']))
         self.assertIn(joint_n.RUBRIC, (ROOT/'docs/ablations/v3-joint-n/README.md').read_text())
@@ -41,3 +46,6 @@ class PromptAppendix(unittest.TestCase):
         expected = [dict(type='function', function=dict(name=n,description=TOOL_REGISTRY[n].description,
                         parameters=TOOL_REGISTRY[n].parameters)) for n in OFFLINE]
         self.assertEqual(json.loads(blocks['ReAct / tools']), expected)
+        schemas = {item['function']['name']:item['function'] for item in expected}
+        for fn in (stop.review_format,stop.tool_format):
+            self.assertIn(json.dumps(fn(schemas),ensure_ascii=False,indent=2),stop_doc)
