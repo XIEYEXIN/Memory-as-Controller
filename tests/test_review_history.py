@@ -4,7 +4,6 @@ from unittest.mock import Mock
 
 from image_mac.controller import Selector, observations, feedback_history
 from image_mac.review_history import project, execution_status
-from image_mac.prompts import EARLY
 from image_mac.wire import canonical
 
 
@@ -45,7 +44,7 @@ class History(unittest.IsolatedAsyncioTestCase):
             captured[stage]=m
             return {'content':canonical(dict(score=0,evaluation='Check this.',suggestion='Inspect again.'))},'stop'
         wire=Mock(generation=generation)
-        sel=Selector(wire,'v3-lanes',42,'qid','Question','AB','Example',schema_last=True)
+        sel=Selector(wire,'v3-lanes',42,'qid','Question','AB','Example')
         for call in [dict(tool='ocr',args={'image':'img_0'}),dict(tool='ReturnAnswer',args={'answer':'B'})]:
             await sel.grade(call,{'ocr':{'name':'ocr'}},view,4,16,'normal',0)
         for axis in ['evidence','sufficiency']:
@@ -69,7 +68,7 @@ class History(unittest.IsolatedAsyncioTestCase):
         self.assertIn('generation length limit',g)
         for forbidden in ['observation','RESULT_', 'ATTACH_', 'image_url']:
             self.assertNotIn(forbidden,g)
-        for forbidden in ('PRIVATE_', 'ORIGINAL', EARLY):
+        for forbidden in ('PRIVATE_', 'ORIGINAL', 'During the first 8 action steps'):
             self.assertNotIn(forbidden,str(captured))
 
     def test_only_completed_results(self):

@@ -6,7 +6,11 @@ from pathlib import Path
 
 def summarize(directory):
     manifest = json.loads((directory / 'protocol.json').read_text())
-    if manifest['mode']=='react' and (manifest.get('on_limit')!='fresh_with_notool_seed'
+    if manifest['mode'] not in ('notool','react','v3-lanes','v3-fixed'):
+        return None
+    if manifest['mode'] in ('v3-lanes','v3-fixed') and manifest.get('review') != 'returned_images':
+        return None
+    if manifest['mode']=='react' and (manifest.get('parser')!='single_json' or manifest.get('on_limit')!='fresh_with_notool_seed'
                                      or manifest.get('on_length')!='failed_step_feedback'):
         return None
     cohort = set(map(str, manifest['cohort']))
@@ -33,7 +37,7 @@ def summarize(directory):
     if manifest['mode']=='react':
         profile += '/revised'
     return [manifest['model'], manifest['benchmark'], str(manifest['decode_seed']),
-            manifest['mode'], manifest['backend'] if manifest['mode'] in ('v3-new', 'v3-lanes') else '—',
+            manifest['mode'], manifest['backend'] if manifest['mode'] in ('v3-lanes', 'v3-fixed') else '—',
             profile, str(len(manifest['tools'])), f'{n}/{len(cohort)}',
             f'{total / n:.1%}' if n else '—', f'{rounds / n:.2f}' if n else '—']
 

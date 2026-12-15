@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 import jinja2
-from image_mac import prompts
+from image_mac import fixed, prompts, react_json
 from image_mac.run import OFFLINE, question
 from tool.base_tool import TOOL_REGISTRY
 
@@ -16,9 +16,16 @@ class PromptAppendix(unittest.TestCase):
     def test_prompt_blocks(self):
         doc = (ROOT/'README.md').read_text()
         blocks = dict(re.findall(r'<summary>(.*?)</summary>\n\n`{4}text\n(.*?)\n`{4}', doc, re.S))
-        for key in ('EARLY', 'DIVERSITY', 'ALTERNATIVES', 'ACTION', 'BASE', 'N', 'G',
-                    'S_BASIC', 'N_VISUAL', 'G_STATUS', 'S_VISUAL', 'FORMAT', 'REVIEW', 'NATIVE_RECOVER', 'FRESH'):
+        for key in ('ALTERNATIVES', 'ACTION', 'BASE',
+                    'N_VISUAL', 'G_STATUS', 'S_VISUAL', 'FORMAT', 'REVIEW', 'FRESH'):
             self.assertEqual(blocks[key], getattr(prompts, key), key)
+        self.assertEqual(blocks['ReAct / output'], react_json.OUTPUT)
+        self.assertEqual(blocks['v3-fixed / free'], fixed.FREE)
+        self.assertEqual(blocks['v3-fixed / restricted'], fixed.RESTRICTED)
+        fixed_doc = (ROOT/'docs/ablations/v3-fixed/README.md').read_text()
+        for index, family in fixed.FAMILIES.items():
+            self.assertEqual(blocks[f'v3-fixed / {index}'], family.prompt)
+            self.assertIn(family.prompt, fixed_doc)
         self.assertEqual(json.loads(blocks['LANES']), list(prompts.LANES))
         self.assertEqual(json.loads(blocks['RESPONSE_FORMAT']), prompts.RESPONSE_FORMAT)
         env = jinja2.Environment(loader=jinja2.FileSystemLoader(ROOT/'template'),
@@ -26,7 +33,7 @@ class PromptAppendix(unittest.TestCase):
         self.assertEqual(blocks['ReAct / system'], env.get_template('prompt_en.jinja2')
                          .render(has_state_retrieval=False).strip())
         q = question(dict(prompt='{question and choices}', type='multi-choice'))
-        self.assertEqual(blocks['ReAct / user'], 'Available images: {image IDs}\n\n'+q+
+        self.assertEqual(blocks['No-tool / user'], 'Available images: {image IDs}\n\n'+q+
                          '\n{original image attachments}')
         expected = [dict(type='function', function=dict(name=n,description=TOOL_REGISTRY[n].description,
                         parameters=TOOL_REGISTRY[n].parameters)) for n in OFFLINE]

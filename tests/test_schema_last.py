@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 from image_mac.controller import Selector, feedback_history
 from image_mac.ordered import lane_request, ordered_context
-from image_mac.prompts import EARLY, LANES, REVIEW
+from image_mac.prompts import LANES, REVIEW
 from image_mac.wire import Wire
 from runner.task_instructions import get_task_instruction
 
@@ -47,7 +47,7 @@ class Ordered(unittest.TestCase):
             tool('Read it.','img_0'),tool('Check crop.','img_1'),tool('Duplicate.','img_1'),
             ABSTAIN,ABSTAIN,ABSTAIN])
         wire.logits = AsyncMock(return_value=[-.5,-.1])
-        s = Selector(wire,'v3-lanes',42,'sample','Read?','AB','examples',schema_last=True)
+        s = Selector(wire,'v3-lanes',42,'sample','Read?','AB','examples')
         s.grade = AsyncMock(return_value={'evidence':dict(score=1),'consistency':dict(score=1)})
         action, _ = asyncio.run(s.choose([],[],TOOLS,2,18))
         self.assertEqual(action['args']['image'],'img_1')
@@ -56,26 +56,26 @@ class Ordered(unittest.TestCase):
         self.assertNotIn('Duplicate.',str(wire.logits.await_args))
         prompts=[c.args[0][-1]['content'] for c in wire.generation.await_args_list]
         self.assertNotIn('NO_ALTERNATIVE',prompts[0])
-        self.assertNotIn(EARLY,str(prompts))
-        self.assertNotIn(EARLY,str(wire.logits.await_args))
+        self.assertNotIn('During the first 8 action steps',str(prompts))
+        self.assertNotIn('During the first 8 action steps',str(wire.logits.await_args))
         for hint,prompt in zip(LANES,prompts[1:],strict=True):
             self.assertIn(hint,prompt)
             self.assertTrue(prompt.endswith('NO_ALTERNATIVE'))
             self.assertNotIn('Read it.',prompt)
-        self.assertNotIn(EARLY,lane_request(8,0,[]))
+        self.assertNotIn('During the first 8 action steps',lane_request(8,0,[]))
 
     def test_recovery_tracks_exact_feedback(self):
         wire = Mock()
         wire.generation = AsyncMock(side_effect=[
             (dict(content='Answer: B'),'stop'), (dict(content='malformed'),'stop'),
             ABSTAIN,ABSTAIN,ABSTAIN,ABSTAIN,tool('Read the text.','img_1')])
-        s = Selector(wire,'v3-lanes',42,'sample','Read?','AB','examples',schema_last=True)
+        s = Selector(wire,'v3-lanes',42,'sample','Read?','AB','examples')
         s.grade = AsyncMock(return_value={'sufficiency':dict(score=-1,evaluation='Missing text.',suggestion='Try OCR.')})
         action,review=asyncio.run(s.choose([],[],TOOLS,1,19))
         self.assertEqual((action['tool'],review,s.selected_text),('ocr',None,'Read the text.'))
         m,t=wire.generation.await_args.args[:2]
         self.assertEqual((t,s.grade.await_count),(.5,1))
-        self.assertNotIn(EARLY,str(m))
+        self.assertNotIn('During the first 8 action steps',str(m))
         for field in ('Missing native Answer: option','Missing text.','Try OCR.','## Response format'):
             self.assertIn(field,m[-1]['content'])
         self.assertNotIn('3. Decline',m[-1]['content'])

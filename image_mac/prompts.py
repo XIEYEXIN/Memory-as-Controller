@@ -32,17 +32,11 @@ S = """Judge whether the available observations are sufficient to return the sub
 0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
 -1: The submitted answer lacks necessary support or conflicts with the observations."""
 
-S_BASIC = S + """
-Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence."""
-
 ACTION = """Propose one next action for the current image question as a JSON object with exactly two fields: "tool" and "args". Use one registered tool name with its execution arguments, or ReturnAnswer with {"answer":"<option letter>"}. Image arguments use the available img_N IDs. For a single proposal output only the JSON object. When a list is requested, use the requested outer delimiters."""
-DIVERSITY = """Propose one different useful next action. The following alternatives have not been executed. Return NO_ALTERNATIVE if there is no useful alternative."""
-EARLY = """During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format."""
 BASE = """Represent the next action as compact canonical JSON with sorted keys, using the original image tool name and execution arguments. For a final answer use ReturnAnswer and its answer argument. Omit explanation."""
 REVIEW = """Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output."""
 FRESH = """Answer the image question using the supplied original images. Follow the response format in the question."""
 
-NATIVE_RECOVER = """Review the unexecuted proposals, fallible evaluations and validation errors below. Give one original MuSE reply: issue a native tool call or submit your answer in the requested Answer: format. Use only actual observations."""
 
 LANES = (
     "Find an executable check that could correct a mistaken target or reveal a missing observation.",

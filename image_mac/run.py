@@ -16,7 +16,7 @@ from runner.runner import make_options, evaluate_answer, extract_answer
 from runner.task_instructions import get_task_instruction
 from . import prompts, ordered, react_json
 from .review_history import execution_status
-from .controller import ANSWER, Selector, feedback_history
+from .controller import ANSWER, MAC_MODES, Selector, feedback_history
 from .data import REVISION,SPLITS,rows,metadata,verified,EXTERNAL
 from .wire import Wire,canonical,stable_seed
 
@@ -93,33 +93,23 @@ class ImageAgent(MultimodalAgent):
             if end != 'stop' or not reply.get('content'):
                 raise ValueError(f'Incomplete no-tool reply: {end}')
             return {'answer': reply['content'], 'tool_calls': []}
-        json_turn = self.mode == 'react' and getattr(self, 'schema_last', False)
-        if getattr(self, 'schema_last', False):
-            messages = ordered.ordered_context(messages)
-            if self.mode == 'react':
-                messages = react_json.planner_messages(messages, tools)
+        messages = ordered.ordered_context(messages)
         if self.mode=='react':
-            msg,end=await self.wire.generation(messages,0.7 if self.paper else 0.1,
-                stable_seed(self.decode_seed,self.sample,step,'react'),40000 if self.paper else 10000,'react',tools=None if json_turn else tools)
+            messages = react_json.planner_messages(messages, tools)
+            msg,end=await self.wire.generation(messages,0.1,
+                stable_seed(self.decode_seed,self.sample,step,'react'),10000,'react',tools=None)
             if end == 'length':
                 self.wire.emit('react_truncated', step=step, feedback=REACT_FAILURE, executed=False)
                 return dict(retry_feedback=REACT_FAILURE)
-            if json_turn:
-                if end not in ('stop','tool_calls'):
-                    raise ValueError(f'Incomplete ReAct reply: {end}')
-                try:
-                    reply = react_json.parse_reply(msg,tools,self.selector.letters,step)
-                except (ValueError, RecursionError) as exc:
-                    self.wire.emit('react_invalid',step=step,error=str(exc)[:180],executed=False)
-                    return dict(retry_feedback=react_json.INVALID)
-                self.wire.emit('react_action',functions=[t['function'] for t in reply['tool_calls']])
-                return reply
-            if len(msg.get('tool_calls') or []) > self.max_iterations-step:
-                msg = dict(msg, tool_calls=msg['tool_calls'][:self.max_iterations-step])
-            if end not in ('stop','tool_calls') or not (msg.get('content') or msg.get('tool_calls')):
+            if end not in ('stop','tool_calls'):
                 raise ValueError(f'Incomplete ReAct reply: {end}')
-            self.wire.emit('react_action',functions=[t['function'] for t in msg.get('tool_calls') or []])
-            return dict(answer=msg.get('content') or '',tool_calls=msg.get('tool_calls') or [])
+            try:
+                reply = react_json.parse_reply(msg,tools,self.letters,step)
+            except (ValueError, RecursionError) as exc:
+                self.wire.emit('react_invalid',step=step,error=str(exc)[:180],executed=False)
+                return dict(retry_feedback=react_json.INVALID)
+            self.wire.emit('react_action',functions=[t['function'] for t in reply['tool_calls']])
+            return reply
         call,review=await self.selector.choose(history,messages,tools,step,self.max_iterations-step)
         self.wire.emit('selected',step=step,call=call,grades=review)
         if call['tool']==ANSWER:
@@ -130,7 +120,7 @@ class ImageAgent(MultimodalAgent):
         return dict(answer=self.selector.selected_text,tool_calls=functions)
     def _call_tool(self,tool_name,arguments):
         result=super()._call_tool(tool_name,arguments)
-        if self.mode=='v3-lanes':
+        if self.mode in MAC_MODES:
             self.selector.statuses.append(execution_status(result))
         if isinstance(result,dict):
             feedback={k:v for k,v in result.items() if k not in ('output_image','output_video')}
@@ -150,19 +140,7 @@ def source_hash():
 
 
 async def run(args):
-    schema_last = getattr(args, 'schema_last', False)
-    history_tokenizer = None
-    history_digest = None
-    if getattr(args, 'history_tokenizer', None) is not None:
-        if not schema_last or args.mode != 'v3-lanes':
-            raise ValueError('History ablation requires --mode v3-lanes --schema-last')
-        from transformers import AutoTokenizer
-        history_tokenizer = AutoTokenizer.from_pretrained(args.history_tokenizer, local_files_only=True)
-        history_digest = hashlib.sha256(history_tokenizer.backend_tokenizer.to_str().encode()).hexdigest()
-    if schema_last:
-        if args.mode not in ('react','v3-lanes'):
-            raise ValueError('--schema-last supports react and v3-lanes only')
-    if schema_last and args.mode == 'v3-lanes':
+    if args.mode in MAC_MODES:
         probe = Wire(args.url,args.model,lambda *args, **kwargs: None)
         try:
             await probe.verify_ordered_template()
@@ -182,27 +160,25 @@ async def run(args):
     if len(samples)!=SPLITS[args.bench]:raise ValueError('Unexpected split size')
     ids=[str(r['idx']) for r in samples]
     if len(ids)!=len(set(ids)):raise ValueError('Duplicate IDs in evaluation')
-    qa=examples(args.data,args.bench,samples) if args.mode in ('v3-new','v3-lanes') else ''
+    qa=examples(args.data,args.bench,samples) if args.mode in MAC_MODES else ''
     tools = [] if args.mode == 'notool' else (LOCAL if args.local_tools else OFFLINE if args.offline_tools else TOOLS)
     if tools == TOOLS and not all(os.environ.get(k) for k in ('GOOGLE_SEARCH_API_KEY','WOLFRAM_ALPHA_API_KEYS')):
         raise ValueError('The 13-tool profile requires Serper and Wolfram Alpha keys')
     protocol=dict(upstream='ad1d6c7b209cd68f6336b884eb733856e836b173',data_revision=revision,
         dataset_sha256=hashlib.sha256((args.data/'data'/args.bench/'evaluation/dataset.jsonl').read_bytes()).hexdigest(),
         code_sha256=source_hash(),
-        model=args.model,benchmark=args.bench,decode_seed=args.seed,profile='paper' if args.paper else 'aligned',
+        model=args.model,benchmark=args.bench,decode_seed=args.seed,profile='aligned',
         tools=tools,localization=os.getenv('MUSE_LOCALIZER','hf-sam3') if 'localize_objects' in tools else None,max_iterations=20,mode=args.mode,backend='vlm',examples_sha256=hashlib.sha256(qa.encode()).hexdigest(),
-        parser='qwen3_coder_client' if args.client_parser else 'server',temperature={'notool':0.1,'react':0.7 if args.paper else 0.1,'v3-new':[0,1],'v3-lanes':[0,1]}[args.mode],budget=40000 if args.paper else 10000,thinking=False)
-    if schema_last:
+        parser='qwen3_coder_client' if args.client_parser else 'server',
+        temperature=[0,1] if args.mode in MAC_MODES else 0.1,budget=10000,thinking=False)
+    if args.mode!='notool':
         protocol['profile'] += '/schema-last'
-        if args.mode == 'react':
-            protocol['profile'] += '/single-json'
-            protocol.update(parser='single_json',on_invalid='failed_step_feedback')
-    if history_tokenizer is not None:
-        protocol.update(planner_history='v3-History',history_tokenizer_sha256=history_digest)
-    if args.mode in ('v3-new','v3-lanes'):
-        protocol.update(proposal='lanes' if args.mode=='v3-lanes' else 'native',
-                        review='returned_images' if args.mode=='v3-lanes' else 'original',decision='linear',split='evaluation')
+    if args.mode in MAC_MODES:
+        protocol.update(proposal='lanes' if args.mode=='v3-lanes' else 'fixed',
+                        review='returned_images',decision='linear',split='evaluation')
     if args.mode=='react':
+        protocol['profile'] += '/single-json'
+        protocol.update(parser='single_json',on_invalid='failed_step_feedback')
         protocol.update(on_length='failed_step_feedback', on_limit='fresh_with_notool_seed')
     if args.mode!='notool' and os.getenv('MUSE_SHARED_GPU')=='1':
         from tool.gpu_client import install
@@ -220,7 +196,7 @@ async def run(args):
         protocol.update(sampling_seed=42,selection='frozen cohort in protocol/')
     if args.limit is not None:
         samples=samples[:args.limit]
-    if args.mode in ('v3-new','v3-lanes'):
+    if args.mode in MAC_MODES:
         protocol['rendered_questions_sha256']=hashlib.sha256(canonical([question(r) for r in samples]).encode()).hexdigest()
     protocol['cohort']=[s['idx'] for s in samples]
     out=args.out.resolve()
@@ -244,7 +220,7 @@ async def run(args):
             from transformers import AutoTokenizer
             from vllm.tool_parsers.qwen3coder_tool_parser import Qwen3CoderToolParser
             parser=Qwen3CoderToolParser(AutoTokenizer.from_pretrained(args.client_parser,local_files_only=True))
-        agent.schema_last=schema_last;agent.mode=args.mode;agent.paper=args.paper;agent.decode_seed=args.seed
+        agent.mode=args.mode;agent.decode_seed=args.seed
         for row in samples:
             sid=str(row['idx'])
             if sid in done:continue
@@ -256,9 +232,11 @@ async def run(args):
                 agent.memory_dir=sample_dir
                 def emit(event,**fields):
                     trace.write(json.dumps(dict(event=event,**fields),ensure_ascii=False)+'\n');trace.flush()
-                wire=Wire(args.url,args.model,emit);agent.wire=wire;wire.parser=parser;wire.schema_last=schema_last
-                agent.selector=Selector(wire,args.mode,args.seed,agent.sample,ordered.without_format(q) if schema_last or args.mode=='v3-lanes' else q,
-                                        make_options(row['choices'])[0],qa,schema_last=schema_last,history_tokenizer=history_tokenizer)
+                wire=Wire(args.url,args.model,emit);agent.wire=wire;wire.parser=parser
+                agent.letters=make_options(row['choices'])[0]
+                if args.mode in MAC_MODES:
+                    agent.selector=Selector(wire,args.mode,args.seed,agent.sample,
+                                            ordered.without_format(q),agent.letters,qa)
                 try:
                     result=await agent.act(q,images=list(map(str,imgs)),return_history=True,verbose=False,task_metadata={'dataset_id':sid})
                     answer=result['response'];forced=False
@@ -306,11 +284,10 @@ async def run(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--history-tokenizer',type=Path,help='Enable v3-History with the local model tokenizer directory (v3-lanes schema-last only)')
-    p.add_argument('--schema-last', action='store_true', help='Put response instructions after history (ReAct or v3-lanes, ordered Qwen template required for v3-lanes)')
+    p.add_argument('--schema-last', action='store_true', help=argparse.SUPPRESS)  # old launchers, now always on
     p.add_argument('--full-split',action='store_true',help='Use all original Zoom or MME rows instead of the frozen 100')
     p.add_argument('--bench',choices=SPLITS,required=True)
-    p.add_argument('--mode',choices=['notool','react','v3-new','v3-lanes'],required=True)
+    p.add_argument('--mode',choices=['notool','react',*MAC_MODES],required=True)
     p.add_argument('--data',type=Path,required=True);p.add_argument('--out',type=Path,required=True)
     p.add_argument('--model',default='Qwen3.5-9B');p.add_argument('--url',default='http://127.0.0.1:8000/v1')
     p.add_argument('--seed',type=int,choices=(42,43,44,45,46,47),default=42)
@@ -318,8 +295,7 @@ def main():
     profiles=p.add_mutually_exclusive_group()
     profiles.add_argument('--offline-tools', action='store_true',help='All eleven local tools; omit the two external services')
     profiles.add_argument('--local-tools',action='store_true',help='Four-tool diagnostic only')
-    p.add_argument('--client-parser',type=Path,help='Use matching local vLLM Qwen3-Coder parser on a server without auto tool parsing');p.add_argument('--paper',action='store_true',help='Use ReAct T=0.7 and 40000 output budget with the same truncation and fallback policy')
+    p.add_argument('--client-parser',type=Path,help='Use matching local vLLM Qwen3-Coder parser on a server without auto tool parsing')
     a=p.parse_args()
-    if a.paper and a.mode!='react':p.error('--paper is the ReAct protocol')
     asyncio.run(run(a))
 if __name__=='__main__':main()

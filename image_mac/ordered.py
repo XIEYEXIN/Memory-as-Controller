@@ -1,6 +1,6 @@
-"""Opt-in MuSE prompts with the response contract after the complete execution history."""
+"""MuSE prompts with the response contract after the complete execution history."""
 from runner.task_instructions import get_task_instruction
-from . import prompts as p
+from . import fixed, prompts as p
 from .wire import canonical
 
 
@@ -61,8 +61,9 @@ def ordered_context(messages):
     return [system, dict(original, content=content), *history]
 
 
-def lane_request(step, attempt, calls, recovery=None):
+def lane_request(step, attempt, calls, recovery=None, *, fixed_directions=False):
     """One independent request, including the current pool only on supplement or repair."""
+    family = fixed.FAMILIES.get(attempt) if fixed_directions and recovery is None else None
     parts = [f'Action round {step+1}.']
     if recovery is not None:
         parts += [
@@ -75,17 +76,23 @@ def lane_request(step, attempt, calls, recovery=None):
             'Do not return a list or NO_ALTERNATIVE.',
         ]
     elif attempt:
-        parts += [
-            '## Alternative candidate',
-            p.ALTERNATIVES,
-            p.LANES[attempt-1],
-            'Unexecuted candidates for this turn:\n'+canonical(calls),
-        ]
+        parts.append('## Alternative candidate')
+        if family:
+            parts.extend([fixed.RESTRICTED, family.prompt])
+        elif fixed_directions:
+            parts.append(fixed.FREE)
+        else:
+            parts.extend([p.ALTERNATIVES, p.LANES[attempt-1]])
+        parts.append('Unexecuted candidates for this turn:\n'+canonical(calls))
     else:
         parts += ['## First candidate', 'Propose one next action for this question.']
     form = OUTPUT.replace('Choose one response for this turn.',
                           'Return one candidate, not a list. A group of tool calls counts as one candidate.')
     if attempt and recovery is None:
-        form += '\n\n3. Decline this approach\nIf this approach adds no useful alternative, output only:\nNO_ALTERNATIVE'
+        number = 3
+        if family:
+            form = form.split('\n\n2. Give the final answer')[0]
+            number = 2
+        form += f'\n\n{number}. Decline this approach\nIf this approach adds no useful alternative, output only:\nNO_ALTERNATIVE'
     parts.append(form)
     return '\n\n'.join(parts)

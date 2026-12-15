@@ -109,11 +109,11 @@
   "arms": [
     "notool",
     "react",
-    "v3-new",
-    "trial"
+    "v3-lanes",
+    "v3-fixed"
   ],
   "tools": "offline eleven; no external search or equation API",
-  "evaluator": "self VLM or VideoJev-4B for trial",
+  "evaluator": "self VLM",
   "metric": "accuracy on fixed 100, paired wins/losses versus ReAct, mean action rounds and fresh fallback rate; unfinished items separately",
   "hypothesis": "MaC improves evidence gathering or answer submission in high-resolution questions compared to single-action ReAct",
   "localization": "spatial-sam3.1",

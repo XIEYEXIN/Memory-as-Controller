@@ -1,40 +1,44 @@
 # MuSEAgent · Memory as Controller
 
-[全种子结果与近期论文基准清单](docs/evaluation/README.md) · [配对诊断](docs/diagnosis/README.md) · [137 条劣势记录](docs/diagnosis/cases.md) · [完整英文提示词](#逐阶段提示词)
+[历史成绩](docs/evaluation/seeds.md) · [基准与数据](docs/evaluation/README.md) · [配对诊断](docs/diagnosis/README.md) · [轨迹复核](docs/diagnosis/cases.md) · [历史研究分析](docs/analysis/README.md)
 
-**方案审核**　[ReAct 单动作 JSON 输入输出](docs/react/README.md) · [v3-lanes 新版 Planner、逐候选评审和恢复完整输入输出](docs/v3-lanes/README.md) · [五组独立 v3 消融与英文提示词](docs/ablations/README.md) · [Belief-Gated MaC](docs/belief-gated/README.md) · [六种子历史成绩和代填估算](docs/evaluation/seeds.md)
+分支 `image/museagent` 使用 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具、图片编号和执行循环。四个入口共用 Qwen3.5-9B Instruct、题单和解码种子。历史结果来自旧协议，不用于表示本次消融的表现。
 
-本分支 `image/museagent` 的 v3 对照入口为 **`python -m image_mac.run --mode v3-lanes --offline-tools`**。在 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具循环中，MaC 让同一模型逐次提出动作，依据历史反馈独立评审候选，再执行其中一个。`v3-new` 是早期对照。`run_muse_agent.py` 等上游入口保留供查阅。正式实验使用 Qwen3.5-9B Instruct，评估器同模型，未使用 JEV 或经验库检索。
+## 四种方法
 
-## ReAct 与 v3-lanes 共用的新版提示词
+- **[No-tool](#no-tool)** · `notool`。原始图片、问题和选项 → 一次作答。T=0.1，动作轮数为 0。
+- **[ReAct](docs/react/README.md)** · `react`。每次生成一个 JSON 工具调用或一个答案。T=0.1。
+- **[MaC v3-lanes](docs/v3-lanes/README.md)** · `v3-lanes`。根据尚缺的证据逐次补提，五个补提方向均可提出工具、答案或放弃。
+- **[消融 1 · 固定方向多采样](docs/ablations/v3-fixed/README.md)** · `v3-fixed`。用固定的工具类别约束四次补提，保留自由首提和一次自由补提。所有候选均由模型提出。
 
-新版按工具说明、题目与图片、完整历史、本轮输出要求排列。v3-lanes 保留选中工具的原始文字，并在最近两组真实反馈后临时附评分、评价与建议。两种输入顺序下，v3-lanes 都取消了前八步查证偏好。N、S 接收所有成功调用的图文反馈，G 接收所有调用及系统反馈。已发布的历史结果沿用当时的文字评审。
+## No-tool
 
-两组均用 `--schema-last` 启用新版并指定独立输出目录。ReAct 每轮只接受一个 JSON 动作，直接使用标准 Qwen 服务。v3-lanes 保留原生工具组接口。用 `python -m scripts.preview_react "$MODEL_PATH/chat_template.jinja" "$PREVIEW_DIR"` 生成 ReAct 预览和 v3-lanes 所需的模板。运行新版 v3-lanes 时为 vLLM 增加 `--chat-template "$PREVIEW_DIR/react.jinja"`。未开启开关时沿用原 Planner 消息顺序。
-
-[第一组消融 v3-History](docs/ablations/v3-History/README.md) 在新版 v3-lanes 上追加 `--history-tokenizer "$MODEL_PATH"`，单独指定结果目录。它只改变 Planner 的历史展示，基础分和评审的输入保持一致。
+system 使用 FRESH，user 包含原始图片、图片编号、问题、选项和答案格式。无历史、工具或评语。[完整原文](#逐阶段提示词)与 ReAct 耗尽预算后的独立作答一致。
 
 ## ReAct 基线
 
-`--mode react` 统一使用修订协议。单次 `length` 丢弃整个残缺回复，不执行函数，记失败一步。把以下 user 反馈交给下一轮，步号与请求种子一起更新。第 20 步后只用原题和原图走一次独立 no-tool，提示、解码种子及温度和 no-tool 一致。工具组最多执行剩余步数。兜底本身截断仍记失败。`--paper` 只覆盖常规生成的温度及长度，也采用这两项处理。
+工具说明 → 图片和题目 → 已执行历史与真实反馈 → 单动作格式要求。允许工具前有简短说明，末行必须是单个 JSON 对象。提交答案使用 `{"tool":"ReturnAnswer","args":{"answer":"B"}}`。截断或非法回复不执行，消耗一轮并向下一轮反馈失败。20 步耗尽后使用与 No-tool 相同的题目、图片和派生种子独立作答。完整请求与输出见 [ReAct](docs/react/README.md)。
 
-```text
-The previous action failed because the response reached the generation length limit. No tool was executed and no observation was produced. Choose the next action using the existing evidence. Keep your response concise.
-```
+## MaC 的提案与决策
 
-后续正式基线只认 `on_length=failed_step_feedback` 与 `on_limit=fresh_with_notool_seed` 同时存在的协议。历史实测和 no-tool 代填估算仅供诊断，使用新目录重跑。MaC v3-lanes 对照保持原样。五组消融与 BG-MaC 目前是供审核的设计。
+两个 MaC 版本的首提 T=0，之后 T=1。每次只提一项，最多六次提案，四个不同合法候选即停。放弃当前方向不会终止整轮。未选候选不执行。
 
-## 一道题怎么运行
+**v3-lanes** 的五次补提依次检查目标或缺失观察、换区域或测量、是否足以作答、独立核验、其他遗漏路径。
 
-| 入口 | 每次决策 | 终止 |
-|---|---|---|
-| `notool` | 原图与题目一次生成，T=0.1 | 提取 `Answer:` 后的答案，动作轮数记 0 |
-| `react` | 原生图文历史 → T=0.1 生成 → 工具反馈回到下一轮 | 默认截断反馈后继续，预算耗尽用同种子 no-tool。旧表保留原始 limit |
-| `v3-lanes` | 同一状态下首提 T=0，后续各 T=1，分五个方向尝试补证 | 只提交最终选中的终答，恢复也可直接提交 |
-| `v3-new` | 同样的温度和上限，补提统一用 DIVERSITY，补提返回 NO_ALTERNATIVE 即停 | 同上 |
+**v3-fixed** 按固定顺序补提。
 
-1. **输入**　题干与选项按原顺序排列，附答题格式、图像编号及原图。主模型看到 11 个工具的原生函数契约、历次已执行动作、文字返回及派生图。首轮由模型自行分析，无单独规划模型。
-2. **逐次提案**　首提与后续都走原生接口。补提按目标或缺失观察、另一视野或测量、现有证据可否作答、独立复核、其他路径依次引导，并带上本轮未执行候选。`v3-lanes` 收到 `NO_ALTERNATIVE` 继续下一方向。最多 6 次，凑满 4 个不同动作即停。
+1. 定位，限 `localize_objects`。
+2. 局部查看，限 `crop`、`zoom_in`、`visualize_regions`。
+3. 自由补充，允许工具或终答。
+4. 读取与测量，限 `ocr`、`estimate_region_depth`、`estimate_object_depth`、`calculator`。
+5. 相似度比较，限 `get_image2images_similarity`、`get_image2texts_similarity`、`get_text2images_similarity`。
+
+本轮池中已包含某类工具则跳过对应受限方向。组内任一函数越类即整组拒绝。跳过不补位，后续请求沿用原方向编号派生种子。恢复仍允许提交答案或任意合法工具。程序只做校验、去重和跳过，不生成裁剪或其他候选。
+
+### 两种 MaC 的共同流程
+
+1. **输入**　11 个工具定义和说明 → 原图、题目和选项 → 完整已选调用、调用前说明、文字与图片反馈 → 本轮提案要求和输出格式。最近两组已选工具的反馈之后临时附执行前短评。
+2. **提案**　每次只使用已经执行的历史。本轮已入池候选另列为未执行动作。跳过方向和短评不改变实际工具步数。
 3. **解析**　无工具的回复从末尾 `Answer: A` 等取选项，内部表示为 `ReturnAnswer`。检查工具名、参数 JSON Schema、组大小与选项范围。多个原生函数合成一个 `ToolGroup`，禁止组中混入 ReturnAnswer。按解析后整项相等去重，组内顺序有影响。合法只代表通过这层校验。
 4. **同前缀重算基础分**　多候选时，在相同图文消息后接 ACTION、函数说明和 BASE。逐候选将规范 JSON 作为未结束的 assistant 尾部，用 `prompt_logprobs` 一次读取该动作各位置真实 token 的条件 logprob。核验切分边界、前缀 token 完全一致、数值有限。取后缀均值，排除解释、补提方向和其余候选。K 个候选发 K 条评分请求，单候选令 z=0 并照常评审。
 5. **逐候选评审**　工具单项或整组各评一次 N（证据增益）和 G（合法性及精确重复），答案只评 S（充分性）。每次只看一个候选，互不可见。每轴独立检查 JSON 与句子约束，失败最多尝试两次，失败轴记 null。评审并发上限 2。
@@ -62,7 +66,6 @@ $$
 ### 复核与配置
 
 - [控制器](image_mac/controller.py) · [完整提示词常量](image_mac/prompts.py) · [请求、随机种子和 logprob](image_mac/wire.py) · [运行入口及四组示例](image_mac/run.py) · [工具及图像历史](agent/mm_agent.py) · [题单与摘要](protocol/)
-- 最新四个基准的 12 组 MaC 源码摘要均为 `51a3d0ff30803979a04da7c7c97228a72e525c46da99d0370614f28940d923fb`。发布前逐文件比对了控制器、wire、提示词、原生循环和英文模板。发布入口合并了各队列的选题与失败记录逻辑，共享服务的目录及 GPU 可配置，因此整仓摘要会变。历史快照见结果页。
 - [原作者数据](https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval) 中 VStar、HR_Bench 跑完整 evaluation，Zoom_Bench、MME_RealWorld_Lite 默认固定抽取 100 题，`--full-split` 可改为全量。其余 6 个基准各 100 题。四组示例选自同一基准的 exploration，检查图片摘要与题干，保留单一匹配的正确选项。消融文档展示 HR-Bench 的四组独立提示示例。评测题面和权重保留在本地。
 - 解码 seed 与抽样 seed 分开。请求种子取 `SHA256(canonical([seed,...parts]))` 的前 4 字节大端无符号整数。题标识为 `bench:idx`，步号从 0 起。提案追加 `step,"proposal",i`（恢复 i=6），评审追加 `step,"normal",i,axis,attempt`，ReAct 追加 `step,"react"`，直接回答或兜底只追加 `"notool"` 或 `"fresh"`。T=0 首提用贪心，正温度请求按种子采样。
 - 主回复及恢复上限 10,000 tokens，N/G/S 为 4,096，T=0.1。`enable_thinking=false`。请求预算实际为 `min(上限,65536−256−输入长度)`，可用空间小于 1,024 就报错。带工具的请求走 `tool_choice=auto`，`logit_bias={147926:-100,151478:-100,30543:-100}`。模型聊天模板由服务端渲染。
@@ -73,10 +76,15 @@ $$
 配置模型和本地工具权重路径后，在仓库根目录启动 vLLM。冻结配置为单卡 bfloat16、FlashAttention、前缀缓存、上下文 65536，服务端解析原生工具回复。
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 MODEL_PATH=/path/to/Qwen3.5-9B PORT=8000 bash scripts/serve_image_model.sh \
+export MODEL_PATH=/path/to/Qwen3.5-9B
+export PREVIEW_DIR=/path/to/preview
+python -m scripts.preview_react "$MODEL_PATH/chat_template.jinja" "$PREVIEW_DIR"
+CUDA_VISIBLE_DEVICES=0 PORT=8000 bash scripts/serve_image_model.sh --chat-template "$PREVIEW_DIR/react.jinja" \
     --no-async-scheduling --max-num-seqs 1 --max-num-batched-tokens 4224 \
     --long-prefill-token-threshold 2112 --gpu-memory-utilization 0.60
 ```
+
+两个 MaC 入口启动前会校验聊天模板。ReAct 和 No-tool 也能复用同一服务。每次调用 `python -m image_mac.run` 只运行指定的一个模式。更换模式时同步更换输出目录。
 
 VStar 与 HR_Bench 用原作者的目录。外部基准需要 PyArrow 和 Pillow，从下列版本下载 Parquet，保留子目录结构。脚本核对冻结题单与文件摘要。
 
@@ -99,7 +107,7 @@ done
 python -m image_mac.report results
 ```
 
-模型回答从最后一个 Answer: 后取第一行，按选项标识或文本匹配，详见 [判分逻辑](runner/runner.py)。每组目录独立锁定代码、模型、题目、示例和种子。重复运行相同命令可从已提交题目继续。每题只存结果和压缩的文字轨迹。工具权重路径见 `tool/model_config.py`，本地 SAM3.1 使用配套的 SpatialClaw 环境。
+ReAct 的 JSON 终答会先转换成统一答案格式。判分从最后一个 Answer: 后取第一行，按选项标识或文本匹配，详见 [判分逻辑](runner/runner.py)。每组目录独立锁定代码、模型、题目、示例和种子。重复运行相同命令可从已提交题目继续。每题只存结果和压缩的文字轨迹。工具权重路径见 `tool/model_config.py`，本地 SAM3.1 使用配套的 SpatialClaw 环境。
 
 ### 补充题单与工具服务
 
@@ -122,18 +130,11 @@ CUDA_VISIBLE_DEVICES=7 python -m deployment.server
 
 ## 逐阶段提示词
 
-以下为发给聊天接口的应用层文本、工具定义和输出约束。下文折叠框是固定原文。这里先给出拼接顺序。`+` 表示字符串拼接，`\n` 表示换行，`J` 表示递归按键排序、ASCII 转义、无额外空格的紧凑 JSON。动态内容仅用占位符展示。可运行 [提示词一致性测试](tests/test_documented_prompts.py)。
+下方给出固定文本与输出约束。完整拼接示例见 [ReAct](docs/react/README.md)、[v3-lanes](docs/v3-lanes/README.md) 和 [v3-fixed](docs/ablations/v3-fixed/README.md)。J 表示按键排序的紧凑 JSON。
 
-| 请求 | 消息顺序与额外参数 |
-|---|---|
-| 初始 H | system = ReAct / system，user = ReAct / user，然后接已执行历史。题面若已有 prompt 则原样使用，否则为题干、空行和每行 `(A) {choice}` 等。原图按 img_0、img_1 顺序附在用户消息中 |
-| ReAct | H + 原生 tools 参数，保留模型回复与调用。MaC 历史只回填已选工具函数，assistant 正文为空 |
-| no-tool / 预算兜底 | system = FRESH，user = 初始 ReAct / user 含图。无其他消息，无 tools |
-| MaC 首提 | H 含临时短评，记为 H′。传原生 tools |
-| 第 i 次补提，i=1…5 | H′ 后追加 user = ALTERNATIVES + 空格 + LANES[i−1] + `\n` + J(本轮已接受候选)，传原生 tools。基础版改用 DIVERSITY + `\n` + J(候选) |
-| 基础分 | H 含临时短评，追加 user = ACTION + `\nRegistered functions:\n` + J(11 个 function 对象)。再接 user = BASE，assistant = J(动作)，`continue_final_message=true`。不传 tools |
-| N / G / S | system 与 user 见下方，传 RESPONSE_FORMAT。N、S 仅附成功调用的返回图片。三者都不接收题目原图、Planner 解释、旧短评或其他候选 |
-| 恢复 | H′ 后追加 user = NATIVE_RECOVER + `\n` + J(恢复包)，传原生 tools |
+- No-tool 使用 FRESH 和 No-tool / user。两个 Planner 都将答题格式放在历史之后。ReAct 用纯文本工具定义和单 JSON 指令。MaC 通过原生 tools 接口传入相同工具定义。
+- MaC 每次提案先写当前步号，再写提案指令，补提时附本轮未执行的动作列表，末尾给出输出要求。受限请求不含终答格式，补提允许 NO_ALTERNATIVE。恢复只有一次，使用本轮的候选、评分和错误。
+- 计算基础分时，在相同历史后追加 ACTION、Registered functions 和完整函数定义，再接 BASE 和规范动作后缀。评审不接收补提方向、其他候选或基础分。
 
 **工具与历史的固定格式**
 
@@ -232,7 +233,7 @@ All images are referenced with unique IDs (img_0, img_1, ...). When calling tool
 </details>
 
 <details>
-<summary>ReAct / user</summary>
+<summary>No-tool / user</summary>
 
 ````text
 Available images: {image IDs}
@@ -636,22 +637,38 @@ Reference questions and correct answers from separate images illustrate the answ
 
 </details>
 
-下方 EARLY、N、G、S_BASIC 为早期 v3-new 对照模板。v3-lanes 使用上方三段评审提示词。
-
 <details>
-<summary>EARLY</summary>
+<summary>FRESH</summary>
 
 ````text
-During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
+Answer the image question using the supplied original images. Follow the response format in the question.
 ````
 
 </details>
 
 <details>
-<summary>DIVERSITY</summary>
+<summary>REVIEW</summary>
 
 ````text
-Propose one different useful next action. The following alternatives have not been executed. Return NO_ALTERNATIVE if there is no useful alternative.
+Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
+````
+
+</details>
+
+<details>
+<summary>ACTION</summary>
+
+````text
+Propose one next action for the current image question as a JSON object with exactly two fields: "tool" and "args". Use one registered tool name with its execution arguments, or ReturnAnswer with {"answer":"<option letter>"}. Image arguments use the available img_N IDs. For a single proposal output only the JSON object. When a list is requested, use the requested outer delimiters.
+````
+
+</details>
+
+<details>
+<summary>BASE</summary>
+
+````text
+Represent the next action as compact canonical JSON with sorted keys, using the original image tool name and execution arguments. For a final answer use ReturnAnswer and its answer argument. Omit explanation.
 ````
 
 </details>
@@ -681,94 +698,10 @@ Propose a different next action for this SAME state, using the native tool inter
 </details>
 
 <details>
-<summary>ACTION</summary>
-
-````text
-Propose one next action for the current image question as a JSON object with exactly two fields: "tool" and "args". Use one registered tool name with its execution arguments, or ReturnAnswer with {"answer":"<option letter>"}. Image arguments use the available img_N IDs. For a single proposal output only the JSON object. When a list is requested, use the requested outer delimiters.
-````
-
-</details>
-
-<details>
-<summary>BASE</summary>
-
-````text
-Represent the next action as compact canonical JSON with sorted keys, using the original image tool name and execution arguments. For a final answer use ReturnAnswer and its answer argument. Omit explanation.
-````
-
-</details>
-
-<details>
-<summary>N</summary>
-
-````text
-Score the expected evidence gain of this proposed action for the image question. Read the tool arguments and the successful observations in information. The candidate has not run.
-+1: The action can reveal a needed detail or produce an input for a useful next step. Examples include locating an object to crop, reading characters from a sign, or comparing two specified regions by relative depth.
-0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
--1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
-Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
-````
-
-</details>
-
-<details>
-<summary>G</summary>
-
-````text
-Check whether this action can execute under its MuSE tool contract and whether it exactly repeats an executed call. Apply the first matching rule.
--1: The function or a required field is missing, a value has the wrong type, a bounding box violates the function's coordinate rules, or the action refers to an image ID known to be unavailable. Identify the field.
--1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
-0: A necessary input cannot be verified from the record. Identify what is uncertain.
-+1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
-````
-
-</details>
-
-<details>
-<summary>S_BASIC</summary>
-
-````text
-Judge whether the available observations are sufficient to return the submitted answer to this question.
-+1: The available observations support the submitted answer.
-0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
--1: The submitted answer lacks necessary support or conflicts with the observations.
-Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence.
-````
-
-</details>
-
-<details>
 <summary>FORMAT</summary>
 
 ````text
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.
-````
-
-</details>
-
-<details>
-<summary>REVIEW</summary>
-
-````text
-Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
-````
-
-</details>
-
-<details>
-<summary>NATIVE_RECOVER</summary>
-
-````text
-Review the unexecuted proposals, fallible evaluations and validation errors below. Give one original MuSE reply: issue a native tool call or submit your answer in the requested Answer: format. Use only actual observations.
-````
-
-</details>
-
-<details>
-<summary>FRESH</summary>
-
-````text
-Answer the image question using the supplied original images. Follow the response format in the question.
 ````
 
 </details>
@@ -813,6 +746,213 @@ Answer the image question using the supplied original images. Follow the respons
     }
   }
 }
+````
+
+</details>
+
+<details>
+<summary>ReAct / output</summary>
+
+````text
+## Response format
+
+Think step-by-step to analyze the question.
+Choose exactly one action this turn: call one tool OR submit one answer.
+End your response with one JSON object on its own line. Use exactly two fields: "tool" and "args".
+
+1. Call one tool
+You may briefly explain what you want to check before the JSON object.
+Use one registered tool name and its required arguments. Use only available image IDs.
+{"tool":"<tool name>","args":{"<parameter>":"<value>"}}
+Use the types in the tool definition. Wait for the result before choosing another action.
+
+2. Submit one answer
+When the evidence is sufficient, replace <letter> with one uppercase option letter from the question.
+{"tool":"ReturnAnswer","args":{"answer":"<letter>"}}
+
+Do not combine a tool call with an answer. Do not use action lists, XML tags or Markdown fences. Write nothing after the JSON object.
+````
+
+</details>
+
+<details>
+<summary>ReAct / invalid</summary>
+
+````text
+The previous action failed validation. No tool was executed and no answer was submitted. Return exactly one valid JSON action for this turn.
+````
+
+</details>
+
+<details>
+<summary>ReAct / length</summary>
+
+````text
+The previous action failed because the response reached the generation length limit. No tool was executed and no observation was produced. Choose the next action using the existing evidence. Keep your response concise.
+````
+
+</details>
+
+<details>
+<summary>MaC / first</summary>
+
+````text
+Action round 1.
+
+## First candidate
+
+Propose one next action for this question.
+
+## Response format
+
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
+
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
+
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
+Answer: [single capital letter]
+
+Do not include any text after the answer.
+````
+
+</details>
+
+<details>
+<summary>MaC / recovery</summary>
+
+````text
+Action round 1.
+
+## Revise the next action
+
+The previous proposals were not executed. Review the validation errors and the evaluations and suggestions below. They may be mistaken. Each grade refers to the proposal at the same position. Use only the question, images and actual tool results as evidence.
+
+{"candidates":[],"grades":[],"trigger":"no_legal_candidates","validation":["{validation error}"]}
+
+Give one valid next action. Address the reported issue if it applies. Do not return a list or NO_ALTERNATIVE.
+
+## Response format
+
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
+
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
+
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
+Answer: [single capital letter]
+
+Do not include any text after the answer.
+````
+
+</details>
+
+<details>
+<summary>v3-fixed / restricted</summary>
+
+````text
+Propose one useful next check in the assigned tool family.
+
+Choose a check that can resolve a specific missing observation using inputs already available.
+
+Every function in a tool group must belong to the assigned family.
+
+Earlier proposals are unexecuted. Do not assume their results.
+
+If this family cannot provide useful additional evidence, return NO_ALTERNATIVE alone.
+
+Do not submit an answer.
+````
+
+</details>
+
+<details>
+<summary>v3-fixed / free</summary>
+
+````text
+Propose one distinct next action.
+
+Use native tool calls to check a useful unresolved detail, or submit an answer if the available evidence is sufficient.
+
+Earlier proposals are unexecuted. Do not assume their results.
+
+Return NO_ALTERNATIVE alone if there is no useful alternative.
+````
+
+</details>
+
+<details>
+<summary>v3-fixed / 1</summary>
+
+````text
+Assigned family: Object localization.
+
+Use localize_objects to locate or re-identify the target.
+
+After an empty detection, try a different visible description only if it can still identify the requested target.
+````
+
+</details>
+
+<details>
+<summary>v3-fixed / 2</summary>
+
+````text
+Assigned family: Regional inspection.
+
+Use crop, zoom_in, or visualize_regions to inspect a relevant region or its surrounding context.
+
+A new drawing alone does not reveal additional visual detail.
+````
+
+</details>
+
+<details>
+<summary>v3-fixed / 4</summary>
+
+````text
+Assigned family: Reading, measurement, and computation.
+
+Use ocr, estimate_region_depth, estimate_object_depth, or calculator.
+
+Choose an operation that can provide a useful observation or intermediate result using existing inputs.
+````
+
+</details>
+
+<details>
+<summary>v3-fixed / 5</summary>
+
+````text
+Assigned family: Visual and textual comparison.
+
+Use get_image2images_similarity, get_image2texts_similarity, or get_text2images_similarity.
+
+Specify a comparison relevant to the question through the arguments.
 ````
 
 </details>

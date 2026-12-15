@@ -18,7 +18,6 @@ class Wire:
         self.model=model
         self.mm_kwargs={}
         self.parser=None
-        self.schema_last=False
         self.emit=emit
 
     async def post(self,path,body):
@@ -44,7 +43,7 @@ class Wire:
     async def generation(self,messages,temperature,seed,budget,stage,*,schema=None,tools=None,n=1):
         body=dict(messages=messages,chat_template_kwargs={'enable_thinking':False})
         if tools:
-            if self.schema_last:body['chat_template_kwargs']['muse_schema_last']=True
+            body['chat_template_kwargs']['muse_schema_last']=True
             body.update(tools=tools,tool_choice='auto')
         tokens=(await self.post('/tokenize',dict(body,add_generation_prompt=True)))['tokens']
         available=65536-256-len(tokens)

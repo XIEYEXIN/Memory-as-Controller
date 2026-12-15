@@ -18,7 +18,7 @@ def tool(i):
 
 
 class Alignment(unittest.IsolatedAsyncioTestCase):
-    async def replay(self, replies, paper=False, schema_last=False):
+    async def replay(self, replies):
         with tempfile.TemporaryDirectory() as tmp:
             data=Path(tmp)
             bench='HR_Bench'
@@ -29,7 +29,7 @@ class Alignment(unittest.IsolatedAsyncioTestCase):
             image.parent.mkdir(parents=True)
             Image.new('RGB',(128,128),'gray').save(image)
             row=dict(idx=1,question='Choose.',type='multi-choice',choices=['one','two'],answer='one',images=['x.jpg'])
-            args=SimpleNamespace(data=data,bench=bench,mode='react',paper=paper,schema_last=schema_last,seed=42,client_parser=None,
+            args=SimpleNamespace(data=data,bench=bench,mode='react',seed=42,client_parser=None,
                                  model='Qwen3.5-9B',url='http://localhost:8000/v1',out=data/'out',
                                  limit=None,local_tools=True,offline_tools=False)
             generator=AsyncMock(side_effect=replies)
@@ -47,23 +47,24 @@ class Alignment(unittest.IsolatedAsyncioTestCase):
 
     async def test_truncated_native_reply_is_discarded(self):
         partial=({'content':'unfinished','tool_calls':[tool(1)]},'length')
-        row, calls, executed=await self.replay([partial,partial,({'content':'Answer: A'},'stop')])
+        row, calls, executed=await self.replay([partial,partial,({'content':json.dumps(dict(tool='ReturnAnswer',args={'answer':'A'}))},'stop')])
         self.assertEqual(executed,0)
         self.assertEqual(row['termination'],'answer')
         self.assertEqual(row['action_rounds'],3)
         self.assertTrue(row['score'])
         self.assertEqual([c.args[2] for c in calls],[stable_seed(42,'HR_Bench:1',i,'react') for i in range(3)])
-        self.assertEqual(calls[1].args[0][-1],{'role':'user','content':run.REACT_FAILURE})
+        self.assertEqual(calls[1].args[0][-2],{'role':'user','content':run.REACT_FAILURE})
         self.assertNotIn('unfinished',str(calls[1].args[0]))
 
     async def test_budget_fresh(self):
-        row,calls,executed=await self.replay([({'tool_calls':[tool(i) for i in range(21)]},'tool_calls'),
+        row,calls,executed=await self.replay([*[(dict(content=json.dumps(dict(tool='calculator',args={'expression':'2+2'}))),'stop')]*20,
                                               ({'content':'Answer: A'},'stop')])
         self.assertEqual(executed,20)
         self.assertEqual(row['termination'],'fresh')
         self.assertTrue(row['forced'] and row['score'])
-        self.assertEqual(calls[-1].args,([dict(role='system',content=prompts.FRESH),calls[0].args[0][1]],
-                                         .1,stable_seed(42,'HR_Bench:1','notool'),10000,'notool'))
+        self.assertEqual(calls[-1].args[0][0],dict(role='system',content=prompts.FRESH))
+        self.assertEqual(len(calls[-1].args[0]),2)
+        self.assertEqual(calls[-1].args[1:],(.1,stable_seed(42,'HR_Bench:1','notool'),10000,'notool'))
         self.assertEqual(calls[-1].kwargs,{})
 
     async def test_limit_after_lengths_and_incomplete_fresh(self):
@@ -88,16 +89,6 @@ class Alignment(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError,'duplicate completion indices'):
             await w.generation([], .8, 42,10000,'native_planner',n=4)
 
-    async def test_temperature_override_keeps_new_policy(self):
-        row,calls,executed = await self.replay([
-            ({'tool_calls':[tool(1)]},'length'),
-            ({'tool_calls':[tool(i) for i in range(20)]},'tool_calls'),
-            ({'content':'Answer: A'},'stop')], paper=True)
-        self.assertEqual(executed,19)
-        self.assertEqual(calls[1].args[0][-1]['content'],run.REACT_FAILURE)
-        self.assertEqual(row['termination'],'fresh')
-        self.assertEqual((calls[0].args[1],calls[-1].args[1]),(.7,.1))
-
     def test_ignore_archived_react(self):
         with tempfile.TemporaryDirectory() as d:
             path=Path(d)
@@ -105,7 +96,7 @@ class Alignment(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(summarize(path))
 
     async def test_normal_submission(self):
-        row,calls,executed=await self.replay([({'content':'Answer: B'},'stop')])
+        row,calls,executed=await self.replay([(dict(content=json.dumps(dict(tool='ReturnAnswer',args={'answer':'B'}))),'stop')])
         self.assertEqual((len(calls),executed),(1,0))
         self.assertFalse(row['score'])
         self.assertFalse(row['forced'])
@@ -116,7 +107,7 @@ class Alignment(unittest.IsolatedAsyncioTestCase):
         answer = '{"tool":"ReturnAnswer","args":{"answer":"A"}}'
         row,calls,n=await self.replay([
             ({'content':'I will check the sum.\n'+action},'stop'),
-            ({'content':answer},'stop')],schema_last=True)
+            ({'content':answer},'stop')])
         self.assertEqual(n,1)
         self.assertTrue(row['score'])
         self.assertEqual(row['action_rounds'],2)
@@ -140,7 +131,7 @@ class Alignment(unittest.IsolatedAsyncioTestCase):
         replies = [({'content':v},'stop') for v in invalid]
         replies.extend([({'tool_calls':[tool(1)]},'tool_calls'),
                         ({'content':call},'length'),({'content':answer},'stop')])
-        row,calls,n=await self.replay(replies,schema_last=True)
+        row,calls,n=await self.replay(replies)
         self.assertEqual(n,0)
         self.assertTrue(row['score'])
         self.assertEqual(row['action_rounds'],len(replies))
@@ -151,7 +142,7 @@ class Alignment(unittest.IsolatedAsyncioTestCase):
 
     async def test_single_json_fresh_preserves_notool_prompt(self):
         row,calls,n=await self.replay([({'content':'[]'},'stop')]*20+
-                                        [({'content':'Answer: A'},'stop')],schema_last=True)
+                                        [({'content':'Answer: A'},'stop')])
         self.assertEqual(n,0)
         self.assertTrue(row['score'] and row['forced'])
         self.assertIn('Answer: [single capital letter]',str(calls[-1].args[0]))

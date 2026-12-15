@@ -44,25 +44,6 @@ class ImageDecisions(unittest.TestCase):
         self.assertNotEqual(stable_seed(42, 'q', 1), stable_seed(43, 'q', 1))
 
 
-    def test_new_v3_native_proposal_and_ungraded_recovery(self):
-        import asyncio
-        from unittest.mock import AsyncMock, Mock
-        from image_mac.controller import Selector
-
-        wire = Mock()
-        wire.generation = AsyncMock(side_effect=[
-            ({'content': 'Answer: A'}, 'stop'),
-            ({'content': 'NO_ALTERNATIVE'}, 'stop'),
-            ({'content': 'Answer: B'}, 'stop'),
-        ])
-        selector = Selector(wire, 'v3-new', 42, 'id', 'Question?', 'AB', 'examples')
-        selector.grade = AsyncMock(return_value={'sufficiency': {'score': -1}})
-        action, review = asyncio.run(selector.choose([], [], [], 0, 20))
-        self.assertEqual(action['args']['answer'], 'B')
-        self.assertIsNone(review)
-        self.assertEqual([c.args[1] for c in wire.generation.call_args_list], [0, 1, 0.5])
-        self.assertEqual(selector.grade.await_count, 1)
-
     def test_lanes_continue_past_abstention_and_use_base_on_equal_s(self):
         import asyncio
         from unittest.mock import AsyncMock, Mock

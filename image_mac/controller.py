@@ -6,12 +6,12 @@ from statistics import mean
 
 import jsonschema
 
-from . import prompts as p
+from . import fixed, prompts as p
 from .ordered import lane_request
-from .history_record import planner_history
-from .review_history import ReviewHistory, project
+from .review_history import project
 from .wire import canonical,stable_seed
 
+MAC_MODES = ('v3-lanes', 'v3-fixed')
 ANSWER='ReturnAnswer'
 def parse_action(text,schemas,letters):
     text=text.strip()
@@ -98,32 +98,27 @@ def trigger(calls,grades):
     return None
 
 class Selector:
-    def __init__(self,wire,version,seed,question_id,question,letters,examples,*,schema_last=False,history_tokenizer=None):
-        self.history_tokenizer=history_tokenizer
-        self.schema_last=schema_last
+    def __init__(self,wire,version,seed,question_id,question,letters,examples):
         self.selected_text=""
         self.wire=wire
-        self.version=version
+        if version not in MAC_MODES:
+            raise ValueError(f'Unknown MaC version: {version}')
+        self.fixed = version == 'v3-fixed'
         self.statuses=[]
         self.seed=seed
         self.qid=question_id
         self.question=question
         self.letters=letters
         self.examples=examples
-        self.proposal = 'lanes' if version == 'v3-lanes' else 'native'
         self.limit=asyncio.Semaphore(2)
 
     async def grade(self,call,schemas,history,step,remaining,phase,index):
-        view = history if isinstance(history, ReviewHistory) else None
-        if view is not None:
-            history = view.history
+        view = history
+        history = view.history
         axes=['sufficiency'] if call['tool']==ANSWER else ['evidence','consistency']
         async def review(axis):
-            rubric={'evidence':p.N,'consistency':p.G,'sufficiency':p.S_BASIC}[axis]
             state=dict(question=self.question)
-            if view is None:
-                state['visual_access']='Planner sees original and returned images. Evaluator sees text and image references.'
-            elif axis=='consistency':
+            if axis=='consistency':
                 rubric=p.G_STATUS
                 state.update(available_image_ids=view.available_image_ids,system_feedback=view.system_feedback)
             else:
@@ -139,13 +134,11 @@ class Selector:
                 else:
                     identical = [row['step'] for row in history if row['call'] == call]
                 state.update(history=history, prior_identical_steps=identical)
-            elif view is None:
-                state['information']=[r for r in history if r['success']]
             if axis=='evidence':state['remaining_action_rounds']=remaining
             if axis == 'sufficiency':
                 rubric += '\n\n' + self.examples
             state['candidates']=[{'candidate_id':str(index),'call':call}]
-            content = (view.evidence_content(state) if view is not None and axis!='consistency'
+            content = (view.evidence_content(state) if axis!='consistency'
                        else canonical(state))
             async with self.limit:
                 for attempt in range(2):
@@ -170,47 +163,40 @@ class Selector:
         self.selected_text=""
         schemas={t['function']['name']:t['function'] for t in tools}
         instructions=p.ACTION+'\nRegistered functions:\n'+canonical(list(schemas.values()))
-        if self.version=='v3-new' and step<8:instructions+=f'\nAction round {step+1}. '+p.EARLY
+        native_context=context
         context=[*context,dict(role='user',content=instructions)]
         calls=[];errors=[]
-        native_context=context[:-1]
-        if self.version=='v3-new' and step<8:
-            native_context=[*native_context,dict(role='user',content=f'Action round {step+1}. '+p.EARLY)]
-        records=(project(observations(history,with_ids=True),native_context,self.statuses)
-                 if self.version=='v3-lanes' else observations(history))
-        if self.history_tokenizer is not None:
-            native_context=planner_history(native_context,records,self.history_tokenizer)
+        records=project(observations(history,with_ids=True),native_context,self.statuses)
         texts=[]
-        async def native(hint,temp,idx,packet=None):
-            if self.schema_last:
-                hint=lane_request(step,idx,calls,packet)
-            inp=[*native_context,dict(role='user',content=hint)] if hint else native_context
+        async def native(temp,idx,packet=None):
+            hint=lane_request(step,idx,calls,packet,fixed_directions=self.fixed)
+            inp=[*native_context,dict(role='user',content=hint)]
             message,end=await self.wire.generation(inp,temp,stable_seed(self.seed,self.qid,step,'proposal',idx),10000,'native_planner',tools=tools)
             if end not in ('stop','tool_calls'):raise ValueError('Incomplete native proposal: '+end)
             return native_action(message,schemas,self.letters,remaining),message.get("content") or ""
-        def keep(candidate,text):
-            if candidate in calls:
-                errors.append('duplicate')
-            else:
-                calls.append(candidate)
-                texts.append(text)
 
         for i in range(6):
-            hint = ''
-            if i and not self.schema_last:
-                instruction = p.DIVERSITY if self.proposal == 'native' else p.ALTERNATIVES+' '+p.LANES[i-1]
-                hint = instruction+'\n'+canonical(calls)
+            family = fixed.FAMILIES.get(i) if self.fixed else None
+            if family and fixed.covered(family, calls):
+                self.wire.emit('proposal_skipped',slot=i,reason='family_already_in_pool')
+                continue
             try:
-                candidate,text=await native(hint,1. if i else 0.,i)
+                candidate,text=await native(1. if i else 0.,i)
+                if candidate is None:
+                    errors.append('No alternative for this approach')
+                    continue
+                if family:
+                    fixed.validate(family,candidate,text)
             except (ValueError,TypeError,jsonschema.ValidationError) as exc:
                 errors.append(str(exc)[:250])
                 continue
-            if candidate is None:
-                if self.proposal == 'native' and i:
-                    break
-                errors.append('No alternative for this approach')
+            if candidate in calls:
+                errors.append('duplicate')
                 continue
-            keep(candidate,text)
+            if self.fixed:
+                self.wire.emit('proposal_accepted',slot=i,candidate_id=len(calls))
+            calls.append(candidate)
+            texts.append(text)
             if len(calls)==4:
                 break
         async def grades_for(pool,phase):
@@ -225,12 +211,12 @@ class Selector:
         if reason:
             packet=dict(trigger=reason,candidates=calls,grades=grades,validation=errors)
             try:
-                repair,text=await native(p.NATIVE_RECOVER+'\n'+canonical(packet),0.5,6,packet)
+                repair,text=await native(0.5,6,packet)
                 if repair is None:raise ValueError('Empty recovery action')
             except (ValueError,TypeError,jsonschema.ValidationError) as exc:
                 raise ValueError('No valid recovery action') from exc
             self.wire.emit('recovery', calls=[repair], selected=0, rescored=False)
-            if self.schema_last:self.selected_text=text
+            self.selected_text=text
             return repair, None
-        if self.schema_last:self.selected_text=texts[initial]
+        self.selected_text=texts[initial]
         return win,review
