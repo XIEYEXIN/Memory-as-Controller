@@ -120,7 +120,7 @@ img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
 {"consistency":{"evaluation":"The box is valid and has not been used before.","score":1,"suggestion":"Inspect the returned crop."},"evidence":{"evaluation":"A crop could make the panel legible after OCR returned no text.","score":1,"suggestion":"Check whether the full word fits inside the crop."}}<|im_end|>
 <|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
+Action round 3.
 
 ## First candidate
 
@@ -221,7 +221,7 @@ Which word is printed on the panel?
 (C) HELP
 (D) STOP<|im_end|>
 <|im_start|>user
-Action round 1. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
+Action round 1.
 
 ## First candidate
 
@@ -274,7 +274,7 @@ img_0
 
 ## 2. 五次补提
 
-每次 T=1，执行历史保持不变。最多共六次采样，凑齐四项不同合法候选立即停。第 9 个工具步起省略 Action round 整行。工具组整体计一个候选，执行时每个函数各占一步。每个输入末尾都列出当时已提出的未执行动作。NO_ALTERNATIVE 只跳过当前方向。
+每次 T=1，执行历史保持不变。最多共六次采样，凑齐四项不同合法候选立即停。每轮仅标明当前步号，不再按前八步设置取证偏好。工具组整体计一个候选，执行时每个函数各占一步。每个输入末尾都列出当时已提出的未执行动作。NO_ALTERNATIVE 只跳过当前方向。
 
 <details>
 <summary>补提 1 · 纠正目标或补观察 → 放弃</summary>
@@ -368,7 +368,7 @@ img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
 {"consistency":{"evaluation":"The box is valid and has not been used before.","score":1,"suggestion":"Inspect the returned crop."},"evidence":{"evaluation":"A crop could make the panel legible after OCR returned no text.","score":1,"suggestion":"Check whether the full word fits inside the crop."}}<|im_end|>
 <|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
+Action round 3.
 
 ## Alternative candidate
 
@@ -512,7 +512,7 @@ img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
 {"consistency":{"evaluation":"The box is valid and has not been used before.","score":1,"suggestion":"Inspect the returned crop."},"evidence":{"evaluation":"A crop could make the panel legible after OCR returned no text.","score":1,"suggestion":"Check whether the full word fits inside the crop."}}<|im_end|>
 <|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
+Action round 3.
 
 ## Alternative candidate
 
@@ -667,7 +667,7 @@ img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
 {"consistency":{"evaluation":"The box is valid and has not been used before.","score":1,"suggestion":"Inspect the returned crop."},"evidence":{"evaluation":"A crop could make the panel legible after OCR returned no text.","score":1,"suggestion":"Check whether the full word fits inside the crop."}}<|im_end|>
 <|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
+Action round 3.
 
 ## Alternative candidate
 
@@ -811,7 +811,7 @@ img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
 {"consistency":{"evaluation":"The box is valid and has not been used before.","score":1,"suggestion":"Inspect the returned crop."},"evidence":{"evaluation":"A crop could make the panel legible after OCR returned no text.","score":1,"suggestion":"Check whether the full word fits inside the crop."}}<|im_end|>
 <|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
+Action round 3.
 
 ## Alternative candidate
 
@@ -955,7 +955,7 @@ img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
 {"consistency":{"evaluation":"The box is valid and has not been used before.","score":1,"suggestion":"Inspect the returned crop."},"evidence":{"evaluation":"A crop could make the panel legible after OCR returned no text.","score":1,"suggestion":"Check whether the full word fits inside the crop."}}<|im_end|>
 <|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
+Action round 3.
 
 ## Alternative candidate
 
@@ -1011,7 +1011,11 @@ NO_ALTERNATIVE
 
 实际入池三项。#0 在局部图识字，#1 扩大原图裁剪，#2 提交 B。两项工具各由 N、G 单独评一次，答案只由 S 评一次，共五个请求。每个请求只包含一个候选。若有工具组，整组共用一个 ID 和一对分数。
 
-评审只看工具字段和文字反馈，不接收图像像素、Planner 自然语言说明、旧评价、其他候选或未来返回。历史 step 从 1 开始，group 是组首步号。第一次 OCR 返回了非空的固定前缀，所以 success=true，但没有识别出文字。
+N、S 读取全部成功调用的参数、文字和实际返回图片。附件按执行顺序从 1 编号。本例附件 1 对应第 2 步返回的 img_1。原题图片不额外传入。第一次 OCR 成功执行但没有识别出文字，保留该空结果。
+
+G 读取全部已执行调用、成功或失败状态、错误、警告及可用图片编号。G 不接收 OCR 文字、计算值、图片或其他工具结果。step 是实际工具步号，group 是同组首步号。
+
+三轴均不接收 Planner 说明、旧评语、其他候选或未来返回。
 
 ### N → #0 局部 OCR 能否补字母证据
 
@@ -1022,9 +1026,11 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18,"visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1050,11 +1056,12 @@ Check whether this action can execute under its MuSE tool contract and whether i
 -1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
 0: A necessary input cannot be verified from the record. Identify what is uncertain.
 +1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
 Tool contract:
 [{"description":"Extract text from an image. Returns empty if no text found.","name":"ocr","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image"],"type":"object"}}]
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
+{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1080,9 +1087,11 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18,"visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1094,7 +1103,7 @@ Return exactly score, evaluation, and suggestion as JSON. Score this one candida
 ```json
 {
   "score": 0,
-  "evaluation": "The wider view adds context, but the record does not show that any letters were clipped.",
+  "evaluation": "The wider view adds context, but the visible letters appear to fit inside the current crop.",
   "suggestion": "Inspect the edges of the existing crop first."
 }
 ```
@@ -1108,11 +1117,12 @@ Check whether this action can execute under its MuSE tool contract and whether i
 -1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
 0: A necessary input cannot be verified from the record. Identify what is uncertain.
 +1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
 Tool contract:
 [{"description":"Crop a region from an image. Use localize_objects first if bbox is unknown.","name":"crop","parameters":{"properties":{"bbox_2d":{"description":"Bounding box as [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image","bbox_2d"],"type":"object"}}]
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
+{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1137,6 +1147,7 @@ Judge whether the available observations are sufficient to return the submitted 
 +1: The available observations support the submitted answer.
 0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
 -1: The submitted answer lacks necessary support or conflicts with the observations.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence.
 
 What is the color of the pants worn by the person in the image?
@@ -1168,7 +1179,8 @@ What direction are the chairs facing in the image?
 Correct answer: (A) The chairs are facing each other
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"candidates":[{"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"2"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"2"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP"}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1180,7 +1192,7 @@ Return exactly score, evaluation, and suggestion as JSON. Score this one candida
 ```json
 {
   "score": 0,
-  "evaluation": "The text record does not confirm EXIT, but the Planner can see the crop.",
+  "evaluation": "The crop shows only part of the lettering, so EXIT remains uncertain.",
   "suggestion": "Verify the complete word on the panel."
 }
 ```
@@ -1344,7 +1356,7 @@ Extracted text: EXIT
 Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
 {"consistency":{"evaluation":"The crop exists and the earlier OCR call used a different image.","score":1,"suggestion":"Use img_1 as the OCR input."},"evidence":{"evaluation":"OCR on the crop may reveal letters that the original scan missed.","score":1,"suggestion":"Compare the extracted word with the four options."}}<|im_end|>
 <|im_start|>user
-Action round 4. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
+Action round 4.
 
 ## First candidate
 
@@ -1407,9 +1419,11 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"candidates":[{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18,"visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1438,11 +1452,12 @@ Check whether this action can execute under its MuSE tool contract and whether i
 -1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
 0: A necessary input cannot be verified from the record. Identify what is uncertain.
 +1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
 Tool contract:
 [{"description":"Crop a region from an image. Use localize_objects first if bbox is unknown.","name":"crop","parameters":{"properties":{"bbox_2d":{"description":"Bounding box as [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image","bbox_2d"],"type":"object"}}]
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"candidates":[{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"prior_identical_steps":[2],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
+{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"prior_identical_steps":[2],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1550,7 +1565,7 @@ img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
 {"consistency":{"evaluation":"The box is valid and has not been used before.","score":1,"suggestion":"Inspect the returned crop."},"evidence":{"evaluation":"A crop could make the panel legible after OCR returned no text.","score":1,"suggestion":"Check whether the full word fits inside the crop."}}<|im_end|>
 <|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
+Action round 3.
 
 ## Revise the next action
 
@@ -1696,7 +1711,7 @@ img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
 {"consistency":{"evaluation":"The box is valid and has not been used before.","score":1,"suggestion":"Inspect the returned crop."},"evidence":{"evaluation":"A crop could make the panel legible after OCR returned no text.","score":1,"suggestion":"Check whether the full word fits inside the crop."}}<|im_end|>
 <|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.
+Action round 3.
 
 ## Revise the next action
 

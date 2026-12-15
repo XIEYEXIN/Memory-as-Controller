@@ -63,9 +63,7 @@ def ordered_context(messages):
 
 def lane_request(step, attempt, calls, recovery=None):
     """One independent request, including the current pool only on supplement or repair."""
-    parts = []
-    if step < 8:
-        parts.append(f'Action round {step+1}. ' + p.EARLY)
+    parts = [f'Action round {step+1}.']
     if recovery is not None:
         parts += [
             '## Revise the next action',

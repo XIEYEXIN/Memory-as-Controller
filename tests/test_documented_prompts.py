@@ -17,7 +17,7 @@ class PromptAppendix(unittest.TestCase):
         doc = (ROOT/'README.md').read_text()
         blocks = dict(re.findall(r'<summary>(.*?)</summary>\n\n`{4}text\n(.*?)\n`{4}', doc, re.S))
         for key in ('EARLY', 'DIVERSITY', 'ALTERNATIVES', 'ACTION', 'BASE', 'N', 'G',
-                    'S_BASIC', 'FORMAT', 'REVIEW', 'NATIVE_RECOVER', 'FRESH'):
+                    'S_BASIC', 'N_VISUAL', 'G_STATUS', 'S_VISUAL', 'FORMAT', 'REVIEW', 'NATIVE_RECOVER', 'FRESH'):
             self.assertEqual(blocks[key], getattr(prompts, key), key)
         self.assertEqual(json.loads(blocks['LANES']), list(prompts.LANES))
         self.assertEqual(json.loads(blocks['RESPONSE_FORMAT']), prompts.RESPONSE_FORMAT)

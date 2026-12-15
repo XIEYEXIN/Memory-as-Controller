@@ -15,6 +15,7 @@ from api.vision_utils import build_multimodal_message
 from runner.runner import make_options, evaluate_answer, extract_answer
 from runner.task_instructions import get_task_instruction
 from . import prompts, ordered, react_json
+from .review_history import execution_status
 from .controller import ANSWER, Selector, feedback_history
 from .data import REVISION,SPLITS,rows,metadata,verified,EXTERNAL
 from .wire import Wire,canonical,stable_seed
@@ -129,6 +130,8 @@ class ImageAgent(MultimodalAgent):
         return dict(answer=self.selector.selected_text,tool_calls=functions)
     def _call_tool(self,tool_name,arguments):
         result=super()._call_tool(tool_name,arguments)
+        if self.mode=='v3-lanes':
+            self.selector.statuses.append(execution_status(result))
         if isinstance(result,dict):
             feedback={k:v for k,v in result.items() if k not in ('output_image','output_video')}
             self.wire.emit('execution',tool=tool_name,feedback=feedback,returned_image=bool(result.get('output_image')))
@@ -188,7 +191,7 @@ async def run(args):
             protocol.update(parser='single_json',on_invalid='failed_step_feedback')
     if args.mode in ('v3-new','v3-lanes'):
         protocol.update(proposal='lanes' if args.mode=='v3-lanes' else 'native',
-                        review='original',decision='linear',split='evaluation')
+                        review='returned_images' if args.mode=='v3-lanes' else 'original',decision='linear',split='evaluation')
     if args.mode=='react':
         protocol.update(on_length='failed_step_feedback', on_limit='fresh_with_notool_seed')
     if args.mode!='notool' and os.getenv('MUSE_SHARED_GPU')=='1':
@@ -244,7 +247,7 @@ async def run(args):
                 def emit(event,**fields):
                     trace.write(json.dumps(dict(event=event,**fields),ensure_ascii=False)+'\n');trace.flush()
                 wire=Wire(args.url,args.model,emit);agent.wire=wire;wire.parser=parser;wire.schema_last=schema_last
-                agent.selector=Selector(wire,args.mode,args.seed,agent.sample,ordered.without_format(q) if schema_last else q,
+                agent.selector=Selector(wire,args.mode,args.seed,agent.sample,ordered.without_format(q) if schema_last or args.mode=='v3-lanes' else q,
                                         make_options(row['choices'])[0],qa,schema_last=schema_last)
                 try:
                     result=await agent.act(q,images=list(map(str,imgs)),return_history=True,verbose=False,task_metadata={'dataset_id':sid})

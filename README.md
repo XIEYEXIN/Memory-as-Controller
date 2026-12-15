@@ -8,9 +8,9 @@
 
 ## ReAct 与 v3-lanes 共用的新版提示词
 
-新版按工具说明、题目与图片、完整历史、本轮输出要求排列。v3-lanes 保留选中工具的原始文字，并在最近两组真实反馈后临时附评分、评价与建议。评审输入仅含题目与选项、相应历史和一个待评动作。下方原版提示词仍对应未开启新版开关的对照。
+新版按工具说明、题目与图片、完整历史、本轮输出要求排列。v3-lanes 保留选中工具的原始文字，并在最近两组真实反馈后临时附评分、评价与建议。两种输入顺序下，v3-lanes 都取消了前八步查证偏好。N、S 接收所有成功调用的图文反馈，G 接收所有调用及系统反馈。已发布的历史结果沿用当时的文字评审。
 
-两组均用 `--schema-last` 启用新版并指定独立输出目录。ReAct 每轮只接受一个 JSON 动作，直接使用标准 Qwen 服务。v3-lanes 保留原生工具组接口。用 `python -m scripts.preview_react "$MODEL_PATH/chat_template.jinja" "$PREVIEW_DIR"` 生成 ReAct 预览和 v3-lanes 所需的模板。运行新版 v3-lanes 时为 vLLM 增加 `--chat-template "$PREVIEW_DIR/react.jinja"`。未开启开关时沿用原流程。
+两组均用 `--schema-last` 启用新版并指定独立输出目录。ReAct 每轮只接受一个 JSON 动作，直接使用标准 Qwen 服务。v3-lanes 保留原生工具组接口。用 `python -m scripts.preview_react "$MODEL_PATH/chat_template.jinja" "$PREVIEW_DIR"` 生成 ReAct 预览和 v3-lanes 所需的模板。运行新版 v3-lanes 时为 vLLM 增加 `--chat-template "$PREVIEW_DIR/react.jinja"`。未开启开关时沿用原 Planner 消息顺序。
 
 ## ReAct 基线
 
@@ -32,7 +32,7 @@ The previous action failed because the response reached the generation length li
 | `v3-new` | 同样的温度和上限，补提统一用 DIVERSITY，补提返回 NO_ALTERNATIVE 即停 | 同上 |
 
 1. **输入**　题干与选项按原顺序排列，附答题格式、图像编号及原图。主模型看到 11 个工具的原生函数契约、历次已执行动作、文字返回及派生图。首轮由模型自行分析，无单独规划模型。
-2. **逐次提案**　首提与后续都走原生接口。已用工具步数小于 8 时提示优先查证，证据充分可作答。补提按目标或缺失观察、另一视野或测量、现有证据可否作答、独立复核、其他路径依次引导，并带上本轮未执行候选。`v3-lanes` 收到 `NO_ALTERNATIVE` 继续下一方向。最多 6 次，凑满 4 个不同动作即停。
+2. **逐次提案**　首提与后续都走原生接口。补提按目标或缺失观察、另一视野或测量、现有证据可否作答、独立复核、其他路径依次引导，并带上本轮未执行候选。`v3-lanes` 收到 `NO_ALTERNATIVE` 继续下一方向。最多 6 次，凑满 4 个不同动作即停。
 3. **解析**　无工具的回复从末尾 `Answer: A` 等取选项，内部表示为 `ReturnAnswer`。检查工具名、参数 JSON Schema、组大小与选项范围。多个原生函数合成一个 `ToolGroup`，禁止组中混入 ReturnAnswer。按解析后整项相等去重，组内顺序有影响。合法只代表通过这层校验。
 4. **同前缀重算基础分**　多候选时，在相同图文消息后接 ACTION、函数说明和 BASE。逐候选将规范 JSON 作为未结束的 assistant 尾部，用 `prompt_logprobs` 一次读取该动作各位置真实 token 的条件 logprob。核验切分边界、前缀 token 完全一致、数值有限。取后缀均值，排除解释、补提方向和其余候选。K 个候选发 K 条评分请求，单候选令 z=0 并照常评审。
 5. **逐候选评审**　工具单项或整组各评一次 N（证据增益）和 G（合法性及精确重复），答案只评 S（充分性）。每次只看一个候选，互不可见。每轴独立检查 JSON 与句子约束，失败最多尝试两次，失败轴记 null。评审并发上限 2。
@@ -127,10 +127,10 @@ CUDA_VISIBLE_DEVICES=7 python -m deployment.server
 | 初始 H | system = ReAct / system，user = ReAct / user，然后接已执行历史。题面若已有 prompt 则原样使用，否则为题干、空行和每行 `(A) {choice}` 等。原图按 img_0、img_1 顺序附在用户消息中 |
 | ReAct | H + 原生 tools 参数，保留模型回复与调用。MaC 历史只回填已选工具函数，assistant 正文为空 |
 | no-tool / 预算兜底 | system = FRESH，user = 初始 ReAct / user 含图。无其他消息，无 tools |
-| MaC 首提 | H 含临时短评，若 step < 8 追加 user = `Action round {step+1}. ` + EARLY，记为 H′。传原生 tools |
+| MaC 首提 | H 含临时短评，记为 H′。传原生 tools |
 | 第 i 次补提，i=1…5 | H′ 后追加 user = ALTERNATIVES + 空格 + LANES[i−1] + `\n` + J(本轮已接受候选)，传原生 tools。基础版改用 DIVERSITY + `\n` + J(候选) |
-| 基础分 | H 含临时短评，追加 user = ACTION + `\nRegistered functions:\n` + J(11 个 function 对象)，若 step < 8 在同一条末尾拼 `\nAction round {step+1}. ` + EARLY。再接 user = BASE，assistant = J(动作)，`continue_final_message=true`。不传 tools |
-| N / G / S | system 与 user 见下方，传 RESPONSE_FORMAT。原图、返回像素、Planner 解释、旧短评和其他候选均不传 |
+| 基础分 | H 含临时短评，追加 user = ACTION + `\nRegistered functions:\n` + J(11 个 function 对象)。再接 user = BASE，assistant = J(动作)，`continue_final_message=true`。不传 tools |
+| N / G / S | system 与 user 见下方，传 RESPONSE_FORMAT。N、S 仅附成功调用的返回图片。三者都不接收题目原图、Planner 解释、旧短评或其他候选 |
 | 恢复 | H′ 后追加 user = NATIVE_RECOVER + `\n` + J(恢复包)，传原生 tools |
 
 **工具与历史的固定格式**
@@ -161,9 +161,9 @@ Traceback:
 **评审与恢复包的完整动态模板**
 
 ```text
-N.system = N + "\n" + FORMAT
-G.system = G + "\nTool contract:\n" + J([本候选使用的各 function 对象]) + "\n" + FORMAT
-S.system = S_BASIC + "\n\n" + "\n\n".join(四组独立示例) + "\n" + FORMAT
+N.system = N_VISUAL + "\n" + FORMAT
+G.system = G_STATUS + "\nTool contract:\n" + J([本候选使用的各 function 对象]) + "\n" + FORMAT
+S.system = S_VISUAL + "\n\n" + "\n\n".join(四组独立示例) + "\n" + FORMAT
 
 每组示例
 {stem}
@@ -175,20 +175,21 @@ Correct answer: ({letter}) {choice text}
 call = {"args":{...},"tool":"{name}"}
      | {"args":{"calls":[{call},...]},"tool":"ToolGroup"}
      | {"args":{"answer":"{letter}"},"tool":"ReturnAnswer"}
-row = {"call":{call},"group":{组首工具步号},"observation":"{实际 tool 字符串}","step":{从1起的工具步号},"success":{true|false}}
+成功记录 = {"call":{call},"group":{组首步号},"step":{工具步号},"success":true,"observation":"{实际文字反馈}","attachments":[返回图在本次附件中的序号...]}
+执行记录 = {"call":{call},"group":{组首步号},"step":{工具步号},"success":{true|false},"error":"{错误}","warning":"{警告}","warnings":[警告...]}
 candidate = {"call":{call},"candidate_id":"{从0起的序号}"}
-visual_access = "Planner sees original and returned images. Evaluator sees text and image references."
+附件 = 按成功调用顺序排列的所有工具返回图，序号从 1 开始。无图时仅发送 JSON 文本。
 
-N.user = J({"candidates":[candidate],"information":[成功 row...],"question":完整题面含答题格式,"remaining_action_rounds":20-step,"visual_access":visual_access})
-G.user = J({"candidates":[candidate],"history":[全部 row...],"prior_identical_steps":[完全匹配的步号...],"question":完整题面含答题格式,"visual_access":visual_access})
-S.user = J({"candidates":[candidate],"information":[成功 row...],"question":完整题面含答题格式,"visual_access":visual_access})
+N.user = 附件 + J({"candidates":[candidate],"information":[全部成功记录...],"question":题干与选项,"remaining_action_rounds":20-step})
+G.user = J({"available_image_ids":[可用图片编号...],"candidates":[candidate],"history":[全部执行记录...],"prior_identical_steps":[完全匹配的步号...],"question":题干与选项,"system_feedback":[其他系统反馈...]})
+S.user = 附件 + J({"candidates":[candidate],"information":[全部成功记录...],"question":题干与选项})
 
 grade = {"evaluation":"{sentence}","score":{-1|0|1},"suggestion":"{sentence}"} | null
 评审 = {"consistency":grade,"evidence":grade} | {"sufficiency":grade}
 恢复包 = {"candidates":[call,...],"grades":[评审,...],"trigger":"{trigger}","validation":["{错误或重复说明}",...]}
 ```
 
-G 对组动作按历史同组有序调用整体比较。成功记录要求文字非空，且开头不匹配 `error`、`failed` 或 `an error occurred when calling tool`（忽略大小写）。这允许空检测结果进入 N/S。短评只在历史组的最后一个工具消息和相应图片之后插入。
+G 对组动作按历史同组有序调用整体比较。错误和警告字段按实际情况提供。N、S 按单次调用的执行状态筛选，同组中失败的调用不影响成功项。成功但未检测到对象的结果也保留。无返回图时省略该条记录的 attachments。短评只在历史组的最后一个工具消息和相应图片之后插入。
 
 ### 固定原文与接口定义
 
@@ -590,6 +591,50 @@ Do not include any text after the answer.
 ````
 
 </details>
+
+<details>
+<summary>N_VISUAL</summary>
+
+````text
+Score the expected evidence gain of this proposed action for the image question. Read the tool arguments and the successful observations in information. The candidate has not run.
++1: The action can reveal a needed detail or produce an input for a useful next step. Examples include locating an object to crop, reading characters from a sign, or comparing two specified regions by relative depth.
+0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
+-1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
+Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+````
+
+</details>
+
+<details>
+<summary>G_STATUS</summary>
+
+````text
+Check whether this action can execute under its MuSE tool contract and whether it exactly repeats an executed call. Apply the first matching rule.
+-1: The function or a required field is missing, a value has the wrong type, a bounding box violates the function's coordinate rules, or the action refers to an image ID known to be unavailable. Identify the field.
+-1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
+0: A necessary input cannot be verified from the record. Identify what is uncertain.
++1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
+````
+
+</details>
+
+<details>
+<summary>S_VISUAL</summary>
+
+````text
+Judge whether the available observations are sufficient to return the submitted answer to this question.
++1: The available observations support the submitted answer.
+0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
+-1: The submitted answer lacks necessary support or conflicts with the observations.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence.
+````
+
+</details>
+
+下方 EARLY、N、G、S_BASIC 为早期 v3-new 对照模板。v3-lanes 使用上方三段评审提示词。
 
 <details>
 <summary>EARLY</summary>

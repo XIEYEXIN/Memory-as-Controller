@@ -8,6 +8,7 @@ import jsonschema
 
 from . import prompts as p
 from .ordered import lane_request
+from .review_history import ReviewHistory, project
 from .wire import canonical,stable_seed
 
 ANSWER='ReturnAnswer'
@@ -48,7 +49,7 @@ def native_action(message, schemas, letters, remaining):
     return actions[0] if len(actions)==1 else {'tool':'ToolGroup','args':{'calls':actions}}
 
 
-def observations(history):
+def observations(history, *, with_ids=False):
     pending={}
     rows=[]
     for msg in history:
@@ -63,8 +64,9 @@ def observations(history):
             out=msg['content']
             action, group = pending[msg['tool_call_id']]
             failed = out.lower().startswith(('error', 'failed', 'an error occurred when calling tool'))
-            rows.append(dict(step=len(rows)+1, group=group, call=action, observation=out,
-                             success=bool(out.strip()) and not failed))
+            row=dict(step=len(rows)+1, group=group, call=action, observation=out,
+                     success=bool(out.strip()) and not failed)
+            rows.append((msg['tool_call_id'],row) if with_ids else row)
     return rows
 
 def feedback_history(history,selected):
@@ -100,6 +102,7 @@ class Selector:
         self.selected_text=""
         self.wire=wire
         self.version=version
+        self.statuses=[]
         self.seed=seed
         self.qid=question_id
         self.question=question
@@ -109,11 +112,20 @@ class Selector:
         self.limit=asyncio.Semaphore(2)
 
     async def grade(self,call,schemas,history,step,remaining,phase,index):
-        success=[r for r in history if r['success']]
+        view = history if isinstance(history, ReviewHistory) else None
+        if view is not None:
+            history = view.history
         axes=['sufficiency'] if call['tool']==ANSWER else ['evidence','consistency']
         async def review(axis):
             rubric={'evidence':p.N,'consistency':p.G,'sufficiency':p.S_BASIC}[axis]
-            state=dict(question=self.question,visual_access='Planner sees original and returned images. Evaluator sees text and image references.')
+            state=dict(question=self.question)
+            if view is None:
+                state['visual_access']='Planner sees original and returned images. Evaluator sees text and image references.'
+            elif axis=='consistency':
+                rubric=p.G_STATUS
+                state.update(available_image_ids=view.available_image_ids,system_feedback=view.system_feedback)
+            else:
+                rubric=p.N_VISUAL if axis=='evidence' else p.S_VISUAL
             if axis=='consistency':
                 used=call['args']['calls'] if call['tool']=='ToolGroup' else [call]
                 rubric+='\nTool contract:\n'+canonical([schemas[a['tool']] for a in used])
@@ -125,18 +137,20 @@ class Selector:
                 else:
                     identical = [row['step'] for row in history if row['call'] == call]
                 state.update(history=history, prior_identical_steps=identical)
-            else:
-                state['information']=success
+            elif view is None:
+                state['information']=[r for r in history if r['success']]
             if axis=='evidence':state['remaining_action_rounds']=remaining
             if axis == 'sufficiency':
                 rubric += '\n\n' + self.examples
             state['candidates']=[{'candidate_id':str(index),'call':call}]
+            content = (view.evidence_content(state) if view is not None and axis!='consistency'
+                       else canonical(state))
             async with self.limit:
                 for attempt in range(2):
                     try:
                         schema=p.RESPONSE_FORMAT
                         fmt=p.FORMAT
-                        msg,finish=await self.wire.generation([dict(role='system',content=rubric+'\n'+fmt),dict(role='user',content=canonical(state))],
+                        msg,finish=await self.wire.generation([dict(role='system',content=rubric+'\n'+fmt),dict(role='user',content=content)],
                             0.1,stable_seed(self.seed,self.qid,step,phase,index,axis,attempt),4096,axis,schema=schema)
                         if finish!='stop':raise ValueError(f'Incomplete review: {finish}')
                         row=json.loads(msg['content'])
@@ -154,11 +168,11 @@ class Selector:
         self.selected_text=""
         schemas={t['function']['name']:t['function'] for t in tools}
         instructions=p.ACTION+'\nRegistered functions:\n'+canonical(list(schemas.values()))
-        if step<8:instructions+=f'\nAction round {step+1}. '+p.EARLY
+        if self.version=='v3-new' and step<8:instructions+=f'\nAction round {step+1}. '+p.EARLY
         context=[*context,dict(role='user',content=instructions)]
         calls=[];errors=[]
         native_context=context[:-1]
-        if step<8 and not self.schema_last:
+        if self.version=='v3-new' and step<8:
             native_context=[*native_context,dict(role='user',content=f'Action round {step+1}. '+p.EARLY)]
         texts=[]
         async def native(hint,temp,idx,packet=None):
@@ -193,7 +207,8 @@ class Selector:
             keep(candidate,text)
             if len(calls)==4:
                 break
-        records=observations(history)
+        records=(project(observations(history,with_ids=True),native_context,self.statuses)
+                 if self.version=='v3-lanes' else observations(history))
         async def grades_for(pool,phase):
             return await asyncio.gather(*(self.grade(c,schemas,records,step,remaining,phase,i) for i,c in enumerate(pool)))
         z=await self.wire.logits(context,calls) if len(calls)>1 else [0.]*len(calls)

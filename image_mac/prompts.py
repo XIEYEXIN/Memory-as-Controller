@@ -52,3 +52,11 @@ LANES = (
     "Use the feedback to propose a useful route still absent from the pool.",
 )
 ALTERNATIVES = """Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative."""
+
+VISUAL_ACCESS = """The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence."""
+
+N_VISUAL = N + '\n' + VISUAL_ACCESS
+S_VISUAL = S + '\n' + VISUAL_ACCESS + """
+Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence."""
+G_STATUS = G + """
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure."""

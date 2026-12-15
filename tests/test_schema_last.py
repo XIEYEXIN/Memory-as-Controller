@@ -56,7 +56,8 @@ class Ordered(unittest.TestCase):
         self.assertNotIn('Duplicate.',str(wire.logits.await_args))
         prompts=[c.args[0][-1]['content'] for c in wire.generation.await_args_list]
         self.assertNotIn('NO_ALTERNATIVE',prompts[0])
-        self.assertIn(EARLY,prompts[0])
+        self.assertNotIn(EARLY,str(prompts))
+        self.assertNotIn(EARLY,str(wire.logits.await_args))
         for hint,prompt in zip(LANES,prompts[1:],strict=True):
             self.assertIn(hint,prompt)
             self.assertTrue(prompt.endswith('NO_ALTERNATIVE'))
@@ -74,6 +75,7 @@ class Ordered(unittest.TestCase):
         self.assertEqual((action['tool'],review,s.selected_text),('ocr',None,'Read the text.'))
         m,t=wire.generation.await_args.args[:2]
         self.assertEqual((t,s.grade.await_count),(.5,1))
+        self.assertNotIn(EARLY,str(m))
         for field in ('Missing native Answer: option','Missing text.','Try OCR.','## Response format'):
             self.assertIn(field,m[-1]['content'])
         self.assertNotIn('3. Decline',m[-1]['content'])
