@@ -1,6 +1,6 @@
 # Belief-Gated MaC
 
-**方案 A · MuSEAgent 图像问答设计稿**　[五组 v3 消融](../ablations/README.md) · [Gemini 原方案](../analysis/README.md#8-最值得优先尝试的三套完整方案) · [原生接口和工具定义](../ablations/current.md)
+**方案 A · MuSEAgent 图像问答设计稿**　[五组 v3 消融](../ablations/README.md) · [Gemini 原方案](../analysis/README.md#8-最值得优先尝试的三套完整方案) · [原生接口和工具定义](../../README.md#逐阶段提示词)
 
 **状态**　等待人工审核。本文规定预期行为、消息及待校准量，尚无 BG-MaC 实测结果。算例用手设数字解释分支。
 
@@ -53,7 +53,7 @@ flowchart TD
 
 ## 3. Planner 能看见什么
 
-沿用 [MuSE 原生 system、题面格式和 11 个函数契约](../ablations/current.md)。Qwen3.5-9B Instruct，所有角色 `enable_thinking=false`。原始图片尺寸策略、工具后端、选项顺序与修订版 ReAct 相同。模型看到原图、已执行调用、文字返回和派生图。每轮再加一份程序更新的证据记录。不给模型看金标、未选动作的推测、上一轮分数或未来观察。
+沿用 [MuSE 原生 system、题面格式和 11 个函数契约](../../README.md#逐阶段提示词)。Qwen3.5-9B Instruct，所有角色 `enable_thinking=false`。原始图片尺寸策略、工具后端、选项顺序与修订版 ReAct 相同。模型看到原图、已执行调用、文字返回和派生图。每轮再加一份程序更新的证据记录。不给模型看金标、未选动作的推测、上一轮分数或未来观察。
 
 ### 证据记录
 

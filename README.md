@@ -55,7 +55,7 @@ $$
 
 - [控制器](image_mac/controller.py) · [完整提示词常量](image_mac/prompts.py) · [请求、随机种子和 logprob](image_mac/wire.py) · [运行入口及四组示例](image_mac/run.py) · [工具及图像历史](agent/mm_agent.py) · [题单与摘要](protocol/)
 - 最新四个基准的 12 组 MaC 源码摘要均为 `51a3d0ff30803979a04da7c7c97228a72e525c46da99d0370614f28940d923fb`。发布前逐文件比对了控制器、wire、提示词、原生循环和英文模板。发布入口合并了各队列的选题与失败记录逻辑，共享服务的目录及 GPU 可配置，因此整仓摘要会变。历史快照见结果页。
-- [原作者数据](https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval) 中 VStar、HR_Bench 跑完整 evaluation，Zoom_Bench、MME_RealWorld_Lite 默认固定抽取 100 题，`--full-split` 可改为全量。其余 6 个基准各 100 题。四组示例选自同一基准的 exploration，检查图片摘要与题干，保留单一匹配的正确选项。真实题面、示例和权重不在仓库中。
+- [原作者数据](https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval) 中 VStar、HR_Bench 跑完整 evaluation，Zoom_Bench、MME_RealWorld_Lite 默认固定抽取 100 题，`--full-split` 可改为全量。其余 6 个基准各 100 题。四组示例选自同一基准的 exploration，检查图片摘要与题干，保留单一匹配的正确选项。消融文档展示 HR-Bench 的四组独立提示示例。评测题面和权重保留在本地。
 - 解码 seed 与抽样 seed 分开。请求种子取 `SHA256(canonical([seed,...parts]))` 的前 4 字节大端无符号整数。题标识为 `bench:idx`，步号从 0 起。提案追加 `step,"proposal",i`（恢复 i=6），评审追加 `step,"normal",i,axis,attempt`，ReAct 追加 `step,"react"`，直接回答或兜底只追加 `"notool"` 或 `"fresh"`。T=0 首提用贪心，正温度请求按种子采样。
 - 主回复及恢复上限 10,000 tokens，N/G/S 为 4,096，T=0.1。`enable_thinking=false`。请求预算实际为 `min(上限,65536−256−输入长度)`，可用空间小于 1,024 就报错。带工具的请求走 `tool_choice=auto`，`logit_bias={147926:-100,151478:-100,30543:-100}`。模型聊天模板由服务端渲染。
 
