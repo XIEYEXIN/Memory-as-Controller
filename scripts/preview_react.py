@@ -6,7 +6,8 @@ from pathlib import Path
 import jinja2
 
 from image_mac.run import OFFLINE, REACT_FAILURE, question
-from image_mac.ordered import build_template, ordered_context, OUTPUT
+from image_mac.ordered import build_template, ordered_context
+from image_mac.react_json import planner_messages, INVALID
 from tool.base_tool import TOOL_REGISTRY
 
 
@@ -49,9 +50,10 @@ def main():
     tools, turns = examples()
     args.out.mkdir(exist_ok=True, parents=True)
     (args.out / 'react.jinja').write_text(source)
+    turns['after-invalid'] = turns['history'] + [dict(role='user',content=INVALID)]
     for name, messages in turns.items():
-        messages = ordered_context(messages) + [dict(role="user", content=OUTPUT)]
-        rendered = template.render(messages=messages, tools=tools, muse_schema_last=True,
+        messages = planner_messages(ordered_context(messages), tools)
+        rendered = template.render(messages=messages, tools=None,
                                    add_generation_prompt=True, enable_thinking=False)
         (args.out / (name+'.txt')).write_text(rendered)
 

@@ -14,7 +14,7 @@ from agent.mm_agent import MultimodalAgent
 from api.vision_utils import build_multimodal_message
 from runner.runner import make_options, evaluate_answer, extract_answer
 from runner.task_instructions import get_task_instruction
-from . import prompts, ordered
+from . import prompts, ordered, react_json
 from .controller import ANSWER, Selector, feedback_history
 from .data import REVISION,SPLITS,rows,metadata,verified,EXTERNAL
 from .wire import Wire,canonical,stable_seed
@@ -83,7 +83,7 @@ class ImageAgent(MultimodalAgent):
         step=sum(m['role']=='tool' for m in history)
         self.turn+=1
         if self.mode=='react':
-            step += sum(m.get('role') == 'user' and m.get('content') == REACT_FAILURE for m in history)
+            step += sum(m.get('role') == 'user' and m.get('content') in (REACT_FAILURE, react_json.INVALID) for m in history)
         if step == 0:
             self.original = messages[1]
             self.original_mm_kwargs = mm_kwargs.copy()
@@ -92,16 +92,27 @@ class ImageAgent(MultimodalAgent):
             if end != 'stop' or not reply.get('content'):
                 raise ValueError(f'Incomplete no-tool reply: {end}')
             return {'answer': reply['content'], 'tool_calls': []}
+        json_turn = self.mode == 'react' and getattr(self, 'schema_last', False)
         if getattr(self, 'schema_last', False):
             messages = ordered.ordered_context(messages)
             if self.mode == 'react':
-                messages.append(dict(role='user',content=ordered.OUTPUT))
+                messages = react_json.planner_messages(messages, tools)
         if self.mode=='react':
             msg,end=await self.wire.generation(messages,0.7 if self.paper else 0.1,
-                stable_seed(self.decode_seed,self.sample,step,'react'),40000 if self.paper else 10000,'react',tools=tools)
+                stable_seed(self.decode_seed,self.sample,step,'react'),40000 if self.paper else 10000,'react',tools=None if json_turn else tools)
             if end == 'length':
                 self.wire.emit('react_truncated', step=step, feedback=REACT_FAILURE, executed=False)
                 return dict(retry_feedback=REACT_FAILURE)
+            if json_turn:
+                if end not in ('stop','tool_calls'):
+                    raise ValueError(f'Incomplete ReAct reply: {end}')
+                try:
+                    reply = react_json.parse_reply(msg,tools,self.selector.letters,step)
+                except (ValueError, RecursionError) as exc:
+                    self.wire.emit('react_invalid',step=step,error=str(exc)[:180],executed=False)
+                    return dict(retry_feedback=react_json.INVALID)
+                self.wire.emit('react_action',functions=[t['function'] for t in reply['tool_calls']])
+                return reply
             if len(msg.get('tool_calls') or []) > self.max_iterations-step:
                 msg = dict(msg, tool_calls=msg['tool_calls'][:self.max_iterations-step])
             if end not in ('stop','tool_calls') or not (msg.get('content') or msg.get('tool_calls')):
@@ -140,6 +151,7 @@ async def run(args):
     if schema_last:
         if args.mode not in ('react','v3-lanes'):
             raise ValueError('--schema-last supports react and v3-lanes only')
+    if schema_last and args.mode == 'v3-lanes':
         probe = Wire(args.url,args.model,lambda *args, **kwargs: None)
         try:
             await probe.verify_ordered_template()
@@ -171,6 +183,9 @@ async def run(args):
         parser='qwen3_coder_client' if args.client_parser else 'server',temperature={'notool':0.1,'react':0.7 if args.paper else 0.1,'v3-new':[0,1],'v3-lanes':[0,1]}[args.mode],budget=40000 if args.paper else 10000,thinking=False)
     if schema_last:
         protocol['profile'] += '/schema-last'
+        if args.mode == 'react':
+            protocol['profile'] += '/single-json'
+            protocol.update(parser='single_json',on_invalid='failed_step_feedback')
     if args.mode in ('v3-new','v3-lanes'):
         protocol.update(proposal='lanes' if args.mode=='v3-lanes' else 'native',
                         review='original',decision='linear',split='evaluation')
@@ -212,7 +227,7 @@ async def run(args):
         agent=ImageAgent(tool_bank=tools,model_name=args.model,base_url=args.url,api_keys=['local'],max_iterations=20,
             max_concurrent_per_key=1,memory_dir=scratch,system_template_dir=str(ROOT/'template'))
         parser=None
-        if args.client_parser:
+        if args.client_parser and protocol['parser']!='single_json':
             from transformers import AutoTokenizer
             from vllm.tool_parsers.qwen3coder_tool_parser import Qwen3CoderToolParser
             parser=Qwen3CoderToolParser(AutoTokenizer.from_pretrained(args.client_parser,local_files_only=True))
@@ -278,7 +293,7 @@ async def run(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--schema-last', action='store_true', help='Put response instructions after history (ReAct or v3-lanes, ordered Qwen template required)')
+    p.add_argument('--schema-last', action='store_true', help='Put response instructions after history (ReAct or v3-lanes, ordered Qwen template required for v3-lanes)')
     p.add_argument('--full-split',action='store_true',help='Use all original Zoom or MME rows instead of the frozen 100')
     p.add_argument('--bench',choices=SPLITS,required=True)
     p.add_argument('--mode',choices=['notool','react','v3-new','v3-lanes'],required=True)

@@ -18,7 +18,7 @@ def tool(i):
 
 
 class Alignment(unittest.IsolatedAsyncioTestCase):
-    async def replay(self, replies, paper=False):
+    async def replay(self, replies, paper=False, schema_last=False):
         with tempfile.TemporaryDirectory() as tmp:
             data=Path(tmp)
             bench='HR_Bench'
@@ -29,7 +29,7 @@ class Alignment(unittest.IsolatedAsyncioTestCase):
             image.parent.mkdir(parents=True)
             Image.new('RGB',(128,128),'gray').save(image)
             row=dict(idx=1,question='Choose.',type='multi-choice',choices=['one','two'],answer='one',images=['x.jpg'])
-            args=SimpleNamespace(data=data,bench=bench,mode='react',paper=paper,seed=42,client_parser=None,
+            args=SimpleNamespace(data=data,bench=bench,mode='react',paper=paper,schema_last=schema_last,seed=42,client_parser=None,
                                  model='Qwen3.5-9B',url='http://localhost:8000/v1',out=data/'out',
                                  limit=None,local_tools=True,offline_tools=False)
             generator=AsyncMock(side_effect=replies)
@@ -110,3 +110,50 @@ class Alignment(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(row['score'])
         self.assertFalse(row['forced'])
         self.assertEqual(row['termination'],'answer')
+
+    async def test_single_json_history_and_submission(self):
+        action = '{"tool":"calculator","args":{"expression":"2+2"}}'
+        answer = '{"tool":"ReturnAnswer","args":{"answer":"A"}}'
+        row,calls,n=await self.replay([
+            ({'content':'I will check the sum.\n'+action},'stop'),
+            ({'content':answer},'stop')],schema_last=True)
+        self.assertEqual(n,1)
+        self.assertTrue(row['score'])
+        self.assertEqual(row['action_rounds'],2)
+        history=calls[1].args[0]
+        self.assertEqual(history[2],dict(role='assistant',content='I will check the sum.\n'+action))
+        self.assertEqual(history[3]['content'],'Result: 4')
+        self.assertIsNone(calls[1].kwargs['tools'])
+        self.assertEqual(history[-1]['content'],run.react_json.OUTPUT)
+        self.assertNotIn('Answer: [single capital letter]',str(history))
+
+    async def test_single_json_rejects_mixed_actions(self):
+        call = '{"tool":"calculator","args":{"expression":"2+2"}}'
+        answer = '{"tool":"ReturnAnswer","args":{"answer":"A"}}'
+        invalid = [call+'\n'+call, call+'\n'+answer,answer+'\n'+call,
+                   '['+call+']',call+answer,answer+'\nmore text','Answer: A',
+                   '{"tool":"ReturnAnswer","args":{"answer":"AB"}}',
+                   '{"tool":"ReturnAnswer","args":{"answer":"Z"}}',
+                   '{"tool":"calculator","args":{}}',
+                   '{"tool":"calculator","args":{"expression":"2+2","tool":"ocr"}}',
+                   '{"tool":"calculator","tool":"ReturnAnswer","args":{"answer":"A"}}']
+        replies = [({'content':v},'stop') for v in invalid]
+        replies.extend([({'tool_calls':[tool(1)]},'tool_calls'),
+                        ({'content':call},'length'),({'content':answer},'stop')])
+        row,calls,n=await self.replay(replies,schema_last=True)
+        self.assertEqual(n,0)
+        self.assertTrue(row['score'])
+        self.assertEqual(row['action_rounds'],len(replies))
+        self.assertEqual(calls[1].args[0][-2]['content'],run.react_json.INVALID)
+        self.assertEqual(calls[-1].args[0][-2]['content'],run.REACT_FAILURE)
+        self.assertEqual([c.args[2] for c in calls],
+                         [stable_seed(42,'HR_Bench:1',i,'react') for i in range(len(replies))])
+
+    async def test_single_json_fresh_preserves_notool_prompt(self):
+        row,calls,n=await self.replay([({'content':'[]'},'stop')]*20+
+                                        [({'content':'Answer: A'},'stop')],schema_last=True)
+        self.assertEqual(n,0)
+        self.assertTrue(row['score'] and row['forced'])
+        self.assertIn('Answer: [single capital letter]',str(calls[-1].args[0]))
+        self.assertNotIn('ReturnAnswer',str(calls[-1].args[0]))
+        self.assertEqual(calls[-1].args[2],stable_seed(42,'HR_Bench:1','notool'))
