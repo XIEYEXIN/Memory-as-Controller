@@ -151,6 +151,14 @@ def source_hash():
 
 async def run(args):
     schema_last = getattr(args, 'schema_last', False)
+    history_tokenizer = None
+    history_digest = None
+    if getattr(args, 'history_tokenizer', None) is not None:
+        if not schema_last or args.mode != 'v3-lanes':
+            raise ValueError('History ablation requires --mode v3-lanes --schema-last')
+        from transformers import AutoTokenizer
+        history_tokenizer = AutoTokenizer.from_pretrained(args.history_tokenizer, local_files_only=True)
+        history_digest = hashlib.sha256(history_tokenizer.backend_tokenizer.to_str().encode()).hexdigest()
     if schema_last:
         if args.mode not in ('react','v3-lanes'):
             raise ValueError('--schema-last supports react and v3-lanes only')
@@ -189,6 +197,8 @@ async def run(args):
         if args.mode == 'react':
             protocol['profile'] += '/single-json'
             protocol.update(parser='single_json',on_invalid='failed_step_feedback')
+    if history_tokenizer is not None:
+        protocol.update(planner_history='v3-History',history_tokenizer_sha256=history_digest)
     if args.mode in ('v3-new','v3-lanes'):
         protocol.update(proposal='lanes' if args.mode=='v3-lanes' else 'native',
                         review='returned_images' if args.mode=='v3-lanes' else 'original',decision='linear',split='evaluation')
@@ -248,7 +258,7 @@ async def run(args):
                     trace.write(json.dumps(dict(event=event,**fields),ensure_ascii=False)+'\n');trace.flush()
                 wire=Wire(args.url,args.model,emit);agent.wire=wire;wire.parser=parser;wire.schema_last=schema_last
                 agent.selector=Selector(wire,args.mode,args.seed,agent.sample,ordered.without_format(q) if schema_last or args.mode=='v3-lanes' else q,
-                                        make_options(row['choices'])[0],qa,schema_last=schema_last)
+                                        make_options(row['choices'])[0],qa,schema_last=schema_last,history_tokenizer=history_tokenizer)
                 try:
                     result=await agent.act(q,images=list(map(str,imgs)),return_history=True,verbose=False,task_metadata={'dataset_id':sid})
                     answer=result['response'];forced=False
@@ -296,6 +306,7 @@ async def run(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--history-tokenizer',type=Path,help='Enable v3-History with the local model tokenizer directory (v3-lanes schema-last only)')
     p.add_argument('--schema-last', action='store_true', help='Put response instructions after history (ReAct or v3-lanes, ordered Qwen template required for v3-lanes)')
     p.add_argument('--full-split',action='store_true',help='Use all original Zoom or MME rows instead of the frozen 100')
     p.add_argument('--bench',choices=SPLITS,required=True)

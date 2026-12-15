@@ -8,6 +8,7 @@ import jsonschema
 
 from . import prompts as p
 from .ordered import lane_request
+from .history_record import planner_history
 from .review_history import ReviewHistory, project
 from .wire import canonical,stable_seed
 
@@ -97,7 +98,8 @@ def trigger(calls,grades):
     return None
 
 class Selector:
-    def __init__(self,wire,version,seed,question_id,question,letters,examples,*,schema_last=False):
+    def __init__(self,wire,version,seed,question_id,question,letters,examples,*,schema_last=False,history_tokenizer=None):
+        self.history_tokenizer=history_tokenizer
         self.schema_last=schema_last
         self.selected_text=""
         self.wire=wire
@@ -174,6 +176,10 @@ class Selector:
         native_context=context[:-1]
         if self.version=='v3-new' and step<8:
             native_context=[*native_context,dict(role='user',content=f'Action round {step+1}. '+p.EARLY)]
+        records=(project(observations(history,with_ids=True),native_context,self.statuses)
+                 if self.version=='v3-lanes' else observations(history))
+        if self.history_tokenizer is not None:
+            native_context=planner_history(native_context,records,self.history_tokenizer)
         texts=[]
         async def native(hint,temp,idx,packet=None):
             if self.schema_last:
@@ -207,8 +213,6 @@ class Selector:
             keep(candidate,text)
             if len(calls)==4:
                 break
-        records=(project(observations(history,with_ids=True),native_context,self.statuses)
-                 if self.version=='v3-lanes' else observations(history))
         async def grades_for(pool,phase):
             return await asyncio.gather(*(self.grade(c,schemas,records,step,remaining,phase,i) for i,c in enumerate(pool)))
         z=await self.wire.logits(context,calls) if len(calls)>1 else [0.]*len(calls)

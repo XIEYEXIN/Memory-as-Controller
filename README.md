@@ -12,6 +12,8 @@
 
 两组均用 `--schema-last` 启用新版并指定独立输出目录。ReAct 每轮只接受一个 JSON 动作，直接使用标准 Qwen 服务。v3-lanes 保留原生工具组接口。用 `python -m scripts.preview_react "$MODEL_PATH/chat_template.jinja" "$PREVIEW_DIR"` 生成 ReAct 预览和 v3-lanes 所需的模板。运行新版 v3-lanes 时为 vLLM 增加 `--chat-template "$PREVIEW_DIR/react.jinja"`。未开启开关时沿用原 Planner 消息顺序。
 
+[第一组消融 v3-History](docs/ablations/v3-History/README.md) 在新版 v3-lanes 上追加 `--history-tokenizer "$MODEL_PATH"`，单独指定结果目录。它只改变 Planner 的历史展示，基础分和评审的输入保持一致。
+
 ## ReAct 基线
 
 `--mode react` 统一使用修订协议。单次 `length` 丢弃整个残缺回复，不执行函数，记失败一步。把以下 user 反馈交给下一轮，步号与请求种子一起更新。第 20 步后只用原题和原图走一次独立 no-tool，提示、解码种子及温度和 no-tool 一致。工具组最多执行剩余步数。兜底本身截断仍记失败。`--paper` 只覆盖常规生成的温度及长度，也采用这两项处理。

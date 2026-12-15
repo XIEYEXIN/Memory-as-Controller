@@ -1,18 +1,49 @@
 # v3-History · 历史反馈
 
-已选动作保留目的 → 真实结果更新执行记录 → Planner 继续提案 → N/G/S 评审 → 选择动作
+[首提](#1-首提) · [五次补提](#2-五次补提) · [逐项评审](#3-逐项评审) · [决策与下一轮](#4-决策与下一轮) · [恢复重答](#5-恢复重答)
 
-[本组变化 · 1. Planner 完整输入](#1-planner-完整输入)　[逐项评审](#5-工具和答案评审)　[决策计算](#6-决策与恢复)
+原生工具与使用原则 → 原图、题目和选项 → 已选调用的首句与全部真实反馈 → 本轮执行记录 → 本次提案要求与输出格式 → 一个候选。
 
-## 1. Planner 完整输入
+本组仅改变首提、补提和恢复时 Planner 看到的历史。对每次已选工具组，包括恢复动作，取调用前说明的首个完整英文句子，标为未验证的计划。缺失或超过 64 个模型 token 时留空。保留每次调用和全部真实反馈，在历史末尾用一份按步更新的执行记录替换最近两组执行前短评。没有历史时不加记录。
 
-示例为第 3 步首提，T=0。原图 OCR 空返回，随后裁剪得到 img_1。下方每个输入框都是一次独立请求，按 Qwen3.5-9B 的聊天模板展开。固定工具说明和图片用占位符表示。题目、工具返回和评语为演示内容。
+基础分前缀仍使用新版 v3-lanes 的原始说明和最近两组短评。N、S 读取全部成功调用及实际图文反馈，G 读取所有调用与系统反馈。新增的首句标记和执行记录不进入基础分或评审输入。
 
-已选调用和恢复调用保留原回复的首个完整英文句子，超过 64 tokens 或缺失时留空。执行记录只保留最新快照，替换 Planner 的执行前短评。
+题目、图像、工具反馈、模型回复与分数用于演示。输入由控制器与 Qwen3.5 模板生成。图片以视觉占位符展示，固定工具定义在下方完整展开。四组参考问答取自 HR-Bench 独立图片。
+
+<details>
+<summary>展开固定的 11 个工具定义</summary>
+
+```text
+<tools>
+{"type": "function", "function": {"name": "ocr", "description": "Extract text from an image. Returns empty if no text found.", "parameters": {"type": "object", "properties": {"image": {"type": "string", "description": "Image ID (e.g., 'img_0')"}}, "required": ["image"]}}}
+{"type": "function", "function": {"name": "localize_objects", "description": "Localize objects and return their bounding boxes. Use this to get bbox for other region-based tools. Note: Cannot detect text labels or annotation markers (e.g., 'A', 'B', 'point 1') drawn on images.", "parameters": {"type": "object", "properties": {"image": {"type": "string", "description": "Image ID (e.g., 'img_0')"}, "objects": {"type": "array", "items": {"type": "string"}, "description": "A list of object names to localize. e.g. ['dog', 'cat', 'person']."}}, "required": ["image", "objects"]}}}
+{"type": "function", "function": {"name": "zoom_in", "description": "Zoom in on a region by cropping and upscaling. Use localize_objects first if bbox is unknown.", "parameters": {"type": "object", "properties": {"image": {"type": "string", "description": "Image ID (e.g., 'img_0')"}, "bbox_2d": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "Bounding box [left, top, right, bottom], values between 0 and 1"}, "zoom_factor": {"type": "number", "description": "Zoom factor (must be > 1)", "exclusiveMinimum": 1.0}}, "required": ["image", "bbox_2d", "zoom_factor"]}}}
+{"type": "function", "function": {"name": "calculator", "description": "Calculate mathematical expressions. Supports basic arithmetic (+, -, *, /), exponentiation (**), and parentheses.", "parameters": {"type": "object", "properties": {"expression": {"type": "string", "description": "The mathematical expression to calculate"}}, "required": ["expression"]}}}
+{"type": "function", "function": {"name": "crop", "description": "Crop a region from an image. Use localize_objects first if bbox is unknown.", "parameters": {"type": "object", "properties": {"image": {"type": "string", "description": "Image ID (e.g., 'img_0')"}, "bbox_2d": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "Bounding box as [left, top, right, bottom], values between 0 and 1"}}, "required": ["image", "bbox_2d"]}}}
+{"type": "function", "function": {"name": "visualize_regions", "description": "Draw bounding boxes and labels on an image. Each region is defined by normalized coordinates [x1, y1, x2, y2] where values are between 0 and 1. Use localize_objects first if bbox is unknown.", "parameters": {"type": "object", "properties": {"image": {"type": "string", "description": "Image ID (e.g., 'img_0')"}, "regions": {"type": "array", "description": "List of regions to label, each with 'bbox_2d' and optional 'label'", "items": {"type": "object", "properties": {"bbox_2d": {"type": "array", "description": "Normalized bounding box [x1, y1, x2, y2] where values are between 0 and 1", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}, "label": {"type": "string", "description": "Optional label text for the region"}}, "required": ["bbox_2d"]}}, "color": {"type": "string", "description": "Color of the bounding boxes (default: 'yellow')"}, "width": {"type": "integer", "description": "Width of the bounding box lines (default: 4)"}}, "required": ["image", "regions"]}}}
+{"type": "function", "function": {"name": "estimate_region_depth", "description": "Estimate depth of a region. Smaller value = closer. Use localize_objects first if bbox is unknown.", "parameters": {"type": "object", "properties": {"image": {"type": "string", "description": "Image ID (e.g., 'img_0')"}, "bbox_2d": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "Bounding box [x1, y1, x2, y2] in normalized coordinates (0-1)"}, "mode": {"type": "string", "enum": ["mean", "min", "max"], "description": "Mode to compute depth: mean (average), min (closest), or max (farthest)", "default": "mean"}}, "required": ["image", "bbox_2d"]}}}
+{"type": "function", "function": {"name": "estimate_object_depth", "description": "Estimate depth of an object by text description. Smaller value = closer.", "parameters": {"type": "object", "properties": {"image": {"type": "string", "description": "Image ID (e.g., 'img_0')"}, "object": {"type": "string", "description": "A short description of the object to get the depth from"}, "mode": {"type": "string", "enum": ["mean", "min", "max"], "description": "Mode to compute depth: mean (average), min (closest), or max (farthest)", "default": "mean"}}, "required": ["image", "object"]}}}
+{"type": "function", "function": {"name": "get_image2images_similarity", "description": "Compute similarity between one image and multiple images (image → images).", "parameters": {"type": "object", "properties": {"image": {"type": "string", "description": "Image ID (e.g., 'img_0')"}, "other_images": {"type": "array", "items": {"type": "string"}, "description": "The other images to compare to the reference image"}}, "required": ["image", "other_images"]}}}
+{"type": "function", "function": {"name": "get_image2texts_similarity", "description": "Compute similarity between one image and multiple texts (image → texts).", "parameters": {"type": "object", "properties": {"image": {"type": "string", "description": "Image ID (e.g., 'img_0')"}, "texts": {"type": "array", "items": {"type": "string"}, "description": "A list of texts to compare to the reference image"}}, "required": ["image", "texts"]}}}
+{"type": "function", "function": {"name": "get_text2images_similarity", "description": "Compute similarity between one text and multiple images (text → images).", "parameters": {"type": "object", "properties": {"text": {"type": "string", "description": "The reference text"}, "images": {"type": "array", "items": {"type": "string"}, "description": "A list of images to compare to the reference text"}}, "required": ["text", "images"]}}}
+</tools>
+```
+
+</details>
+
+## 1. 首提
+
+T=0。下面展示第 3 步的完整请求。图一 OCR 返回空文字，随后裁剪生成第二张图。两次已选调用各保留一句目的。末尾执行记录区分了空识别结果和实际生成的图片。
 
 ```text
 <|im_start|>system
-{11 fixed tool definitions and native tool-call instructions}
+# Tools
+
+You have access to the following functions:
+
+<tools>
+[11 unchanged tool definitions]
+</tools>
 
 You are a multimodal assistant with tool access.
 
@@ -43,6 +74,7 @@ If a tool call fails or returns an error, adapt by trying alternative tools or a
 ## Image Reference
 All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
 <|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
 Available images: img_0
 
 Which word is printed on the panel?
@@ -50,14 +82,9 @@ Which word is printed on the panel?
 (A) OPEN
 (B) EXIT
 (C) HELP
-(D) STOP
-
-Think step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:
-Answer: [single capital letter]
-
-Do not include any text after the answer.{image: img_0}<|im_end|>
+(D) STOP<|im_end|>
 <|im_start|>assistant
-Previous plan (unverified): I will read the panel text in the original image.
+Previous plan (unverified): I will read the text on the original image.
 
 <tool_call>
 <function=ocr>
@@ -88,26 +115,75 @@ img_0
 Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
 </tool_response><|im_end|>
 <|im_start|>user
-img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]{image: img_1}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 <|im_start|>user
 Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
 Execution record:
 [1] ocr on img_0 | OCR | empty | no text returned
 [2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
 <|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.<|im_end|>
+Action round 3.
+
+## First candidate
+
+Propose one next action for this question.
+
+## Response format
+
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
+
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
+
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
+Answer: [single capital letter]
+
+Do not include any text after the answer.<|im_end|>
 <|im_start|>assistant
 <think>
 
 </think>
 ```
 
+**Assistant 输出示例**
+
+```text
+I will read the cropped panel.
+
+<tool_call>
+<function=ocr>
+<parameter=image>
+img_1
+</parameter>
+</function>
+</tool_call>
+```
+
 <details>
-<summary>第 1 步首提 · 无历史的完整输入</summary>
+<summary>第 1 步首提 · 无历史</summary>
 
 ```text
 <|im_start|>system
-{11 fixed tool definitions and native tool-call instructions}
+# Tools
+
+You have access to the following functions:
+
+<tools>
+[11 unchanged tool definitions]
+</tools>
 
 You are a multimodal assistant with tool access.
 
@@ -138,6 +214,7 @@ If a tool call fails or returns an error, adapt by trying alternative tools or a
 ## Image Reference
 All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
 <|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
 Available images: img_0
 
 Which word is printed on the panel?
@@ -145,34 +222,75 @@ Which word is printed on the panel?
 (A) OPEN
 (B) EXIT
 (C) HELP
-(D) STOP
+(D) STOP<|im_end|>
+<|im_start|>user
+Action round 1.
 
-Think step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:
+## First candidate
+
+Propose one next action for this question.
+
+## Response format
+
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
+
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
+
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
 Answer: [single capital letter]
 
-Do not include any text after the answer.{image: img_0}<|im_end|>
-<|im_start|>user
-Action round 1. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.<|im_end|>
+Do not include any text after the answer.<|im_end|>
 <|im_start|>assistant
 <think>
 
 </think>
 ```
 
-</details>
+**Assistant 输出示例**
 
-第 9 个工具步起省略整条 Action round 消息。空的 think 标签由模板生成，模型关闭思考模式。
+```text
+I will read the text on the original image.
+
+<tool_call>
+<function=ocr>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call>
+```
+
+</details>
 
 ## 2. 五次补提
 
-每次 T=1。最多一次首提、五次补提，收集四个不同合法动作即停。示例中首提为 B，补提一和三放弃，补提二给出更宽的裁剪，补提四给出局部图 OCR，补提五放弃。每个请求的最后一条 user 都列出当时尚未执行的候选。
+每次 T=1，执行历史保持不变。最多共六次采样，凑齐四项不同合法候选立即停。每轮仅标明当前步号，不再按前八步设置取证偏好。工具组整体计一个候选，执行时每个函数各占一步。每个输入末尾都列出当时已提出的未执行动作。NO_ALTERNATIVE 只跳过当前方向。
 
 <details>
-<summary>补提 1 · 目标与缺失观察 · 完整输入</summary>
+<summary>补提 1 · 纠正目标或补观察 → 放弃</summary>
 
 ```text
 <|im_start|>system
-{11 fixed tool definitions and native tool-call instructions}
+# Tools
+
+You have access to the following functions:
+
+<tools>
+[11 unchanged tool definitions]
+</tools>
 
 You are a multimodal assistant with tool access.
 
@@ -203,6 +321,7 @@ If a tool call fails or returns an error, adapt by trying alternative tools or a
 ## Image Reference
 All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
 <|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
 Available images: img_0
 
 Which word is printed on the panel?
@@ -210,14 +329,9 @@ Which word is printed on the panel?
 (A) OPEN
 (B) EXIT
 (C) HELP
-(D) STOP
-
-Think step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:
-Answer: [single capital letter]
-
-Do not include any text after the answer.{image: img_0}<|im_end|>
+(D) STOP<|im_end|>
 <|im_start|>assistant
-Previous plan (unverified): I will read the panel text in the original image.
+Previous plan (unverified): I will read the text on the original image.
 
 <tool_call>
 <function=ocr>
@@ -248,486 +362,79 @@ img_0
 Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
 </tool_response><|im_end|>
 <|im_start|>user
-img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]{image: img_1}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 <|im_start|>user
 Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
 Execution record:
 [1] ocr on img_0 | OCR | empty | no text returned
 [2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
 <|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.<|im_end|>
-<|im_start|>user
-Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative. Find an executable check that could correct a mistaken target or reveal a missing observation.
-[{"args":{"answer":"B"},"tool":"ReturnAnswer"}]<|im_end|>
-<|im_start|>assistant
-<think>
+Action round 3.
 
-</think>
-```
+## Alternative candidate
 
-</details>
+Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative.
 
-<details>
-<summary>补提 2 · 视野与测量 · 完整输入</summary>
+Find an executable check that could correct a mistaken target or reveal a missing observation.
 
-```text
-<|im_start|>system
-{11 fixed tool definitions and native tool-call instructions}
+Unexecuted candidates for this turn:
+[{"args":{"image":"img_1"},"tool":"ocr"}]
 
-You are a multimodal assistant with tool access.
+## Response format
 
-## Tool Usage Guidelines
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
 
-Before using tools, analyze and plan:
-- Carefully analyze the task requirements and image content
-- Think about what information you need to answer the question
-- Evaluate which tools are suitable for the current task and plan the usage sequence
-- Consider how to combine outputs from multiple tools to derive the answer
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
 
-When tools are appropriate:
-- Need to examine details that are hard to see, such as small text, tiny objects, or subtle textures
-- Need precise localization or counting
-- Image content is complex and requires step-by-step regional analysis
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
 
-When tools are not appropriate:
-- Cropping or zooming would lose contextual information needed for the task
-- Direct observation is already sufficient to answer the question
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
 
-Best practices when using tools:
-- Clear objectives: Know exactly what information you need to obtain, avoid blind operations
-- Accurate regions: Ensure the region you're operating on is the one you truly need to analyze
-- Analyze outputs: Think critically about tool results, combine them with direct observation to make judgments, don't replace what you actually see with inferential assumptions
-
-If a tool call fails or returns an error, adapt by trying alternative tools or adjusting your approach.
-
-## Image Reference
-All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
-<|im_start|>user
-Available images: img_0
-
-Which word is printed on the panel?
-
-(A) OPEN
-(B) EXIT
-(C) HELP
-(D) STOP
-
-Think step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
 Answer: [single capital letter]
 
-Do not include any text after the answer.{image: img_0}<|im_end|>
-<|im_start|>assistant
-Previous plan (unverified): I will read the panel text in the original image.
+Do not include any text after the answer.
 
-<tool_call>
-<function=ocr>
-<parameter=image>
-img_0
-</parameter>
-</function>
-</tool_call><|im_end|>
-<|im_start|>user
-<tool_response>
-Extracted text:
-</tool_response><|im_end|>
-<|im_start|>assistant
-Previous plan (unverified): I will isolate the panel to inspect its lettering.
-
-<tool_call>
-<function=crop>
-<parameter=bbox_2d>
-[0.2, 0.2, 0.6, 0.7]
-</parameter>
-<parameter=image>
-img_0
-</parameter>
-</function>
-</tool_call><|im_end|>
-<|im_start|>user
-<tool_response>
-Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
-</tool_response><|im_end|>
-<|im_start|>user
-img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]{image: img_1}<|im_end|>
-<|im_start|>user
-Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
-Execution record:
-[1] ocr on img_0 | OCR | empty | no text returned
-[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
-<|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.<|im_end|>
-<|im_start|>user
-Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative. Try a different source region, measurement, or reading operation that would resolve a different uncertainty.
-[{"args":{"answer":"B"},"tool":"ReturnAnswer"}]<|im_end|>
+3. Decline this approach
+If this approach adds no useful alternative, output only:
+NO_ALTERNATIVE<|im_end|>
 <|im_start|>assistant
 <think>
 
 </think>
 ```
 
-</details>
-
-<details>
-<summary>补提 3 · 是否已有充分证据 · 完整输入</summary>
-
-```text
-<|im_start|>system
-{11 fixed tool definitions and native tool-call instructions}
-
-You are a multimodal assistant with tool access.
-
-## Tool Usage Guidelines
-
-Before using tools, analyze and plan:
-- Carefully analyze the task requirements and image content
-- Think about what information you need to answer the question
-- Evaluate which tools are suitable for the current task and plan the usage sequence
-- Consider how to combine outputs from multiple tools to derive the answer
-
-When tools are appropriate:
-- Need to examine details that are hard to see, such as small text, tiny objects, or subtle textures
-- Need precise localization or counting
-- Image content is complex and requires step-by-step regional analysis
-
-When tools are not appropriate:
-- Cropping or zooming would lose contextual information needed for the task
-- Direct observation is already sufficient to answer the question
-
-Best practices when using tools:
-- Clear objectives: Know exactly what information you need to obtain, avoid blind operations
-- Accurate regions: Ensure the region you're operating on is the one you truly need to analyze
-- Analyze outputs: Think critically about tool results, combine them with direct observation to make judgments, don't replace what you actually see with inferential assumptions
-
-If a tool call fails or returns an error, adapt by trying alternative tools or adjusting your approach.
-
-## Image Reference
-All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
-<|im_start|>user
-Available images: img_0
-
-Which word is printed on the panel?
-
-(A) OPEN
-(B) EXIT
-(C) HELP
-(D) STOP
-
-Think step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:
-Answer: [single capital letter]
-
-Do not include any text after the answer.{image: img_0}<|im_end|>
-<|im_start|>assistant
-Previous plan (unverified): I will read the panel text in the original image.
-
-<tool_call>
-<function=ocr>
-<parameter=image>
-img_0
-</parameter>
-</function>
-</tool_call><|im_end|>
-<|im_start|>user
-<tool_response>
-Extracted text:
-</tool_response><|im_end|>
-<|im_start|>assistant
-Previous plan (unverified): I will isolate the panel to inspect its lettering.
-
-<tool_call>
-<function=crop>
-<parameter=bbox_2d>
-[0.2, 0.2, 0.6, 0.7]
-</parameter>
-<parameter=image>
-img_0
-</parameter>
-</function>
-</tool_call><|im_end|>
-<|im_start|>user
-<tool_response>
-Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
-</tool_response><|im_end|>
-<|im_start|>user
-img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]{image: img_1}<|im_end|>
-<|im_start|>user
-Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
-Execution record:
-[1] ocr on img_0 | OCR | empty | no text returned
-[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
-<|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.<|im_end|>
-<|im_start|>user
-Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative. Consider whether the original or returned image already supports a final answer. Submit only a defensible option; otherwise seek another observation.
-[{"args":{"answer":"B"},"tool":"ReturnAnswer"},{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"}]<|im_end|>
-<|im_start|>assistant
-<think>
-
-</think>
-```
-
-</details>
-
-<details>
-<summary>补提 4 · 独立复核 · 完整输入</summary>
-
-```text
-<|im_start|>system
-{11 fixed tool definitions and native tool-call instructions}
-
-You are a multimodal assistant with tool access.
-
-## Tool Usage Guidelines
-
-Before using tools, analyze and plan:
-- Carefully analyze the task requirements and image content
-- Think about what information you need to answer the question
-- Evaluate which tools are suitable for the current task and plan the usage sequence
-- Consider how to combine outputs from multiple tools to derive the answer
-
-When tools are appropriate:
-- Need to examine details that are hard to see, such as small text, tiny objects, or subtle textures
-- Need precise localization or counting
-- Image content is complex and requires step-by-step regional analysis
-
-When tools are not appropriate:
-- Cropping or zooming would lose contextual information needed for the task
-- Direct observation is already sufficient to answer the question
-
-Best practices when using tools:
-- Clear objectives: Know exactly what information you need to obtain, avoid blind operations
-- Accurate regions: Ensure the region you're operating on is the one you truly need to analyze
-- Analyze outputs: Think critically about tool results, combine them with direct observation to make judgments, don't replace what you actually see with inferential assumptions
-
-If a tool call fails or returns an error, adapt by trying alternative tools or adjusting your approach.
-
-## Image Reference
-All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
-<|im_start|>user
-Available images: img_0
-
-Which word is printed on the panel?
-
-(A) OPEN
-(B) EXIT
-(C) HELP
-(D) STOP
-
-Think step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:
-Answer: [single capital letter]
-
-Do not include any text after the answer.{image: img_0}<|im_end|>
-<|im_start|>assistant
-Previous plan (unverified): I will read the panel text in the original image.
-
-<tool_call>
-<function=ocr>
-<parameter=image>
-img_0
-</parameter>
-</function>
-</tool_call><|im_end|>
-<|im_start|>user
-<tool_response>
-Extracted text:
-</tool_response><|im_end|>
-<|im_start|>assistant
-Previous plan (unverified): I will isolate the panel to inspect its lettering.
-
-<tool_call>
-<function=crop>
-<parameter=bbox_2d>
-[0.2, 0.2, 0.6, 0.7]
-</parameter>
-<parameter=image>
-img_0
-</parameter>
-</function>
-</tool_call><|im_end|>
-<|im_start|>user
-<tool_response>
-Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
-</tool_response><|im_end|>
-<|im_start|>user
-img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]{image: img_1}<|im_end|>
-<|im_start|>user
-Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
-Execution record:
-[1] ocr on img_0 | OCR | empty | no text returned
-[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
-<|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.<|im_end|>
-<|im_start|>user
-Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative. Try an independent way to check the most consequential visual claim.
-[{"args":{"answer":"B"},"tool":"ReturnAnswer"},{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"}]<|im_end|>
-<|im_start|>assistant
-<think>
-
-</think>
-```
-
-</details>
-
-<details>
-<summary>补提 5 · 其他路径 · 完整输入</summary>
-
-```text
-<|im_start|>system
-{11 fixed tool definitions and native tool-call instructions}
-
-You are a multimodal assistant with tool access.
-
-## Tool Usage Guidelines
-
-Before using tools, analyze and plan:
-- Carefully analyze the task requirements and image content
-- Think about what information you need to answer the question
-- Evaluate which tools are suitable for the current task and plan the usage sequence
-- Consider how to combine outputs from multiple tools to derive the answer
-
-When tools are appropriate:
-- Need to examine details that are hard to see, such as small text, tiny objects, or subtle textures
-- Need precise localization or counting
-- Image content is complex and requires step-by-step regional analysis
-
-When tools are not appropriate:
-- Cropping or zooming would lose contextual information needed for the task
-- Direct observation is already sufficient to answer the question
-
-Best practices when using tools:
-- Clear objectives: Know exactly what information you need to obtain, avoid blind operations
-- Accurate regions: Ensure the region you're operating on is the one you truly need to analyze
-- Analyze outputs: Think critically about tool results, combine them with direct observation to make judgments, don't replace what you actually see with inferential assumptions
-
-If a tool call fails or returns an error, adapt by trying alternative tools or adjusting your approach.
-
-## Image Reference
-All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
-<|im_start|>user
-Available images: img_0
-
-Which word is printed on the panel?
-
-(A) OPEN
-(B) EXIT
-(C) HELP
-(D) STOP
-
-Think step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:
-Answer: [single capital letter]
-
-Do not include any text after the answer.{image: img_0}<|im_end|>
-<|im_start|>assistant
-Previous plan (unverified): I will read the panel text in the original image.
-
-<tool_call>
-<function=ocr>
-<parameter=image>
-img_0
-</parameter>
-</function>
-</tool_call><|im_end|>
-<|im_start|>user
-<tool_response>
-Extracted text:
-</tool_response><|im_end|>
-<|im_start|>assistant
-Previous plan (unverified): I will isolate the panel to inspect its lettering.
-
-<tool_call>
-<function=crop>
-<parameter=bbox_2d>
-[0.2, 0.2, 0.6, 0.7]
-</parameter>
-<parameter=image>
-img_0
-</parameter>
-</function>
-</tool_call><|im_end|>
-<|im_start|>user
-<tool_response>
-Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
-</tool_response><|im_end|>
-<|im_start|>user
-img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]{image: img_1}<|im_end|>
-<|im_start|>user
-Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
-Execution record:
-[1] ocr on img_0 | OCR | empty | no text returned
-[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
-<|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.<|im_end|>
-<|im_start|>user
-Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative. Use the feedback to propose a useful route still absent from the pool.
-[{"args":{"answer":"B"},"tool":"ReturnAnswer"},{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},{"args":{"image":"img_1"},"tool":"ocr"}]<|im_end|>
-<|im_start|>assistant
-<think>
-
-</think>
-```
-
-</details>
-
-## 3. Planner 输出
-
-### assistant · 三种输出
-
-工具调用。组内每个函数都使用同一种结构，整组是一个候选，每个函数占一步。
-
-```json
-{
-  "role": "assistant",
-  "content": "{optional text}",
-  "tool_calls": [
-    {
-      "id": "{call ID}",
-      "type": "function",
-      "function": {"name": "ocr", "arguments": "{\"image\":\"img_1\"}"}
-    }
-  ]
-}
-```
-
-终答。单独提交，末行为合法选项。
-
-```text
-Answer: B
-```
-
-放弃当前补提。继续尝试下一方向。
+**Assistant 输出示例**
 
 ```text
 NO_ALTERNATIVE
 ```
 
-**单工具、工具组和终答的格式示例**。三种写法仅展示解析结构，第 2 节提案顺序见第 5 节。
-
-```json
-[
-  {"tool": "ocr", "args": {"image": "img_1"}},
-  {
-    "tool": "ToolGroup",
-    "args": {
-      "calls": [
-        {"tool": "crop", "args": {"image": "img_0", "bbox_2d": [0.2, 0.2, 0.6, 0.7]}},
-        {"tool": "ocr", "args": {"image": "img_0"}}
-      ]
-    }
-  },
-  {"tool": "ReturnAnswer", "args": {"answer": "B"}}
-]
-```
-
-图像 ID 必须来自已有输入。工具参数按对应契约解析。组内不能混入终答，组大小不能超过剩余步数。按解析后的完整动作去重，工具组保留顺序。
-
-## 4. 基础打分
-
-所有动作使用相同前缀。示例对局部图 OCR 的规范动作后缀取分，不传本轮补提指令或其他候选。基础分沿用原 v3 的历史短评，不带计划摘句和执行记录。
+</details>
 
 <details>
-<summary>完整输入 · 末行是待打分的 assistant 后缀</summary>
+<summary>补提 2 · 换区域、测量或读取方式 → 扩大裁剪</summary>
 
 ```text
 <|im_start|>system
+# Tools
+
+You have access to the following functions:
+
+<tools>
+[11 unchanged tool definitions]
+</tools>
+
 You are a multimodal assistant with tool access.
 
 ## Tool Usage Guidelines
@@ -757,6 +464,7 @@ If a tool call fails or returns an error, adapt by trying alternative tools or a
 ## Image Reference
 All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
 <|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
 Available images: img_0
 
 Which word is printed on the panel?
@@ -764,13 +472,10 @@ Which word is printed on the panel?
 (A) OPEN
 (B) EXIT
 (C) HELP
-(D) STOP
-
-Think step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:
-Answer: [single capital letter]
-
-Do not include any text after the answer.{image: img_0}<|im_end|>
+(D) STOP<|im_end|>
 <|im_start|>assistant
+Previous plan (unverified): I will read the text on the original image.
+
 <tool_call>
 <function=ocr>
 <parameter=image>
@@ -782,10 +487,9 @@ img_0
 <tool_response>
 Extracted text:
 </tool_response><|im_end|>
-<|im_start|>user
-Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
-{"consistency":{"evaluation":"The original image is available for OCR.","score":1,"suggestion":"Check whether the returned text is readable."},"evidence":{"evaluation":"OCR may recover the word on the panel.","score":1,"suggestion":"Check that the text belongs to the panel."}}<|im_end|>
 <|im_start|>assistant
+Previous plan (unverified): I will isolate the panel to inspect its lettering.
+
 <tool_call>
 <function=crop>
 <parameter=bbox_2d>
@@ -801,52 +505,517 @@ img_0
 Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
 </tool_response><|im_end|>
 <|im_start|>user
-img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]{image: img_1}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 <|im_start|>user
-Pre-execution review of the selected tool action. It may be mistaken and supplies no new observation or tool output.
-{"consistency":{"evaluation":"The region is within the original image.","score":1,"suggestion":"Inspect the returned crop."},"evidence":{"evaluation":"A crop may make the letters easier to distinguish.","score":1,"suggestion":"Check whether the entire word is visible."}}<|im_end|>
+Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
+Execution record:
+[1] ocr on img_0 | OCR | empty | no text returned
+[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
 <|im_start|>user
-Propose one next action for the current image question as a JSON object with exactly two fields: "tool" and "args". Use one registered tool name with its execution arguments, or ReturnAnswer with {"answer":"<option letter>"}. Image arguments use the available img_N IDs. For a single proposal output only the JSON object. When a list is requested, use the requested outer delimiters.
-Registered functions:
-{11 registered function objects as canonical JSON}
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.<|im_end|>
-<|im_start|>user
-Represent the next action as compact canonical JSON with sorted keys, using the original image tool name and execution arguments. For a final answer use ReturnAnswer and its answer argument. Omit explanation.<|im_end|>
+Action round 3.
+
+## Alternative candidate
+
+Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative.
+
+Try a different source region, measurement, or reading operation that would resolve a different uncertainty.
+
+Unexecuted candidates for this turn:
+[{"args":{"image":"img_1"},"tool":"ocr"}]
+
+## Response format
+
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
+
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
+
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
+Answer: [single capital letter]
+
+Do not include any text after the answer.
+
+3. Decline this approach
+If this approach adds no useful alternative, output only:
+NO_ALTERNATIVE<|im_end|>
 <|im_start|>assistant
 <think>
 
 </think>
+```
 
-{"args":{"image":"img_1"},"tool":"ocr"}
+**Assistant 输出示例**
+
+```text
+I will check the edges of the panel in a wider view.
+
+<tool_call>
+<function=crop>
+<parameter=bbox_2d>
+[0.15, 0.15, 0.65, 0.75]
+</parameter>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call>
 ```
 
 </details>
 
-前八步保留 Action round 这一行。仅计算动作后缀的平均 token 对数概率 $z_i$，只有一个候选时令 $z_i=0$。
+<details>
+<summary>补提 3 · 检查能否终答 → B</summary>
 
-## 5. 工具和答案评审
+```text
+<|im_start|>system
+# Tools
 
-**本轮候选池**沿用第 2 节的提案顺序，编号从 0 开始。以下用同一道演示题展示模拟输出和分数。
+You have access to the following functions:
 
-```json
-[
-  {"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"0"},
-  {"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"},
-  {"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"2"}
-]
+<tools>
+[11 unchanged tool definitions]
+</tools>
+
+You are a multimodal assistant with tool access.
+
+## Tool Usage Guidelines
+
+Before using tools, analyze and plan:
+- Carefully analyze the task requirements and image content
+- Think about what information you need to answer the question
+- Evaluate which tools are suitable for the current task and plan the usage sequence
+- Consider how to combine outputs from multiple tools to derive the answer
+
+When tools are appropriate:
+- Need to examine details that are hard to see, such as small text, tiny objects, or subtle textures
+- Need precise localization or counting
+- Image content is complex and requires step-by-step regional analysis
+
+When tools are not appropriate:
+- Cropping or zooming would lose contextual information needed for the task
+- Direct observation is already sufficient to answer the question
+
+Best practices when using tools:
+- Clear objectives: Know exactly what information you need to obtain, avoid blind operations
+- Accurate regions: Ensure the region you're operating on is the one you truly need to analyze
+- Analyze outputs: Think critically about tool results, combine them with direct observation to make judgments, don't replace what you actually see with inferential assumptions
+
+If a tool call fails or returns an error, adapt by trying alternative tools or adjusting your approach.
+
+## Image Reference
+All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+Available images: img_0
+
+Which word is printed on the panel?
+
+(A) OPEN
+(B) EXIT
+(C) HELP
+(D) STOP<|im_end|>
+<|im_start|>assistant
+Previous plan (unverified): I will read the text on the original image.
+
+<tool_call>
+<function=ocr>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+Extracted text:
+</tool_response><|im_end|>
+<|im_start|>assistant
+Previous plan (unverified): I will isolate the panel to inspect its lettering.
+
+<tool_call>
+<function=crop>
+<parameter=bbox_2d>
+[0.2, 0.2, 0.6, 0.7]
+</parameter>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
+</tool_response><|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
+<|im_start|>user
+Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
+Execution record:
+[1] ocr on img_0 | OCR | empty | no text returned
+[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
+<|im_start|>user
+Action round 3.
+
+## Alternative candidate
+
+Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative.
+
+Consider whether the original or returned image already supports a final answer. Submit only a defensible option; otherwise seek another observation.
+
+Unexecuted candidates for this turn:
+[{"args":{"image":"img_1"},"tool":"ocr"},{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"}]
+
+## Response format
+
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
+
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
+
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
+Answer: [single capital letter]
+
+Do not include any text after the answer.
+
+3. Decline this approach
+If this approach adds no useful alternative, output only:
+NO_ALTERNATIVE<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
 ```
 
-**#0 提交 B → S 一次。#1 扩大裁剪 → N、G 各一次。#2 对 img_1 做 OCR → N、G 各一次。** 共 5 次独立请求，不计重试。工具组整体占一个 ID，N、G 各给整组一个分。每次请求的 candidates 数组只有一项，返回值由请求的 ID 和评估轴配回该项。
+**Assistant 输出示例**
 
-History 新增的计划摘句和执行记录只给 Planner。评审仍从真实调用及返回构造输入。
+```text
+Answer: B
+```
 
-step 从 1 开始，group 记录组内首个工具的步号。N 评尚未执行的工具能否带来新证据，G 检查可执行性和历史完全重复，S 评已有证据能否支持指定答案。第 1、2 步是历史，编号与候选 ID 无关。第 1 步返回了非空的固定前缀，记录为 success=true，但没有识别出文字。
+</details>
 
-每个输入框从 system 一直展开到 assistant 开始生成的位置。评审温度 T=0.1。N、S 读取成功调用的文字记录，G 读取全部调用和错误。它们看不到图片像素、Planner 的计划、基础分、其他评语或本轮未来的工具结果。输出 schema 由接口单独约束。
+<details>
+<summary>补提 4 · 独立核验 → 放弃</summary>
 
-G 的 prior_identical_steps 列出完全相同的历史调用步号。单工具逐条比对，工具组按整组和顺序比对。G 的 system 只附当前候选涉及的工具契约。
+```text
+<|im_start|>system
+# Tools
 
-### N → #1　扩大原图裁剪范围能补到什么证据？
+You have access to the following functions:
+
+<tools>
+[11 unchanged tool definitions]
+</tools>
+
+You are a multimodal assistant with tool access.
+
+## Tool Usage Guidelines
+
+Before using tools, analyze and plan:
+- Carefully analyze the task requirements and image content
+- Think about what information you need to answer the question
+- Evaluate which tools are suitable for the current task and plan the usage sequence
+- Consider how to combine outputs from multiple tools to derive the answer
+
+When tools are appropriate:
+- Need to examine details that are hard to see, such as small text, tiny objects, or subtle textures
+- Need precise localization or counting
+- Image content is complex and requires step-by-step regional analysis
+
+When tools are not appropriate:
+- Cropping or zooming would lose contextual information needed for the task
+- Direct observation is already sufficient to answer the question
+
+Best practices when using tools:
+- Clear objectives: Know exactly what information you need to obtain, avoid blind operations
+- Accurate regions: Ensure the region you're operating on is the one you truly need to analyze
+- Analyze outputs: Think critically about tool results, combine them with direct observation to make judgments, don't replace what you actually see with inferential assumptions
+
+If a tool call fails or returns an error, adapt by trying alternative tools or adjusting your approach.
+
+## Image Reference
+All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+Available images: img_0
+
+Which word is printed on the panel?
+
+(A) OPEN
+(B) EXIT
+(C) HELP
+(D) STOP<|im_end|>
+<|im_start|>assistant
+Previous plan (unverified): I will read the text on the original image.
+
+<tool_call>
+<function=ocr>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+Extracted text:
+</tool_response><|im_end|>
+<|im_start|>assistant
+Previous plan (unverified): I will isolate the panel to inspect its lettering.
+
+<tool_call>
+<function=crop>
+<parameter=bbox_2d>
+[0.2, 0.2, 0.6, 0.7]
+</parameter>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
+</tool_response><|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
+<|im_start|>user
+Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
+Execution record:
+[1] ocr on img_0 | OCR | empty | no text returned
+[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
+<|im_start|>user
+Action round 3.
+
+## Alternative candidate
+
+Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative.
+
+Try an independent way to check the most consequential visual claim.
+
+Unexecuted candidates for this turn:
+[{"args":{"image":"img_1"},"tool":"ocr"},{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},{"args":{"answer":"B"},"tool":"ReturnAnswer"}]
+
+## Response format
+
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
+
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
+
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
+Answer: [single capital letter]
+
+Do not include any text after the answer.
+
+3. Decline this approach
+If this approach adds no useful alternative, output only:
+NO_ALTERNATIVE<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+```
+
+**Assistant 输出示例**
+
+```text
+NO_ALTERNATIVE
+```
+
+</details>
+
+<details>
+<summary>补提 5 · 其他路径 → 放弃</summary>
+
+```text
+<|im_start|>system
+# Tools
+
+You have access to the following functions:
+
+<tools>
+[11 unchanged tool definitions]
+</tools>
+
+You are a multimodal assistant with tool access.
+
+## Tool Usage Guidelines
+
+Before using tools, analyze and plan:
+- Carefully analyze the task requirements and image content
+- Think about what information you need to answer the question
+- Evaluate which tools are suitable for the current task and plan the usage sequence
+- Consider how to combine outputs from multiple tools to derive the answer
+
+When tools are appropriate:
+- Need to examine details that are hard to see, such as small text, tiny objects, or subtle textures
+- Need precise localization or counting
+- Image content is complex and requires step-by-step regional analysis
+
+When tools are not appropriate:
+- Cropping or zooming would lose contextual information needed for the task
+- Direct observation is already sufficient to answer the question
+
+Best practices when using tools:
+- Clear objectives: Know exactly what information you need to obtain, avoid blind operations
+- Accurate regions: Ensure the region you're operating on is the one you truly need to analyze
+- Analyze outputs: Think critically about tool results, combine them with direct observation to make judgments, don't replace what you actually see with inferential assumptions
+
+If a tool call fails or returns an error, adapt by trying alternative tools or adjusting your approach.
+
+## Image Reference
+All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+Available images: img_0
+
+Which word is printed on the panel?
+
+(A) OPEN
+(B) EXIT
+(C) HELP
+(D) STOP<|im_end|>
+<|im_start|>assistant
+Previous plan (unverified): I will read the text on the original image.
+
+<tool_call>
+<function=ocr>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+Extracted text:
+</tool_response><|im_end|>
+<|im_start|>assistant
+Previous plan (unverified): I will isolate the panel to inspect its lettering.
+
+<tool_call>
+<function=crop>
+<parameter=bbox_2d>
+[0.2, 0.2, 0.6, 0.7]
+</parameter>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
+</tool_response><|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
+<|im_start|>user
+Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
+Execution record:
+[1] ocr on img_0 | OCR | empty | no text returned
+[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
+<|im_start|>user
+Action round 3.
+
+## Alternative candidate
+
+Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative.
+
+Use the feedback to propose a useful route still absent from the pool.
+
+Unexecuted candidates for this turn:
+[{"args":{"image":"img_1"},"tool":"ocr"},{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},{"args":{"answer":"B"},"tool":"ReturnAnswer"}]
+
+## Response format
+
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
+
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
+
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
+Answer: [single capital letter]
+
+Do not include any text after the answer.
+
+3. Decline this approach
+If this approach adds no useful alternative, output only:
+NO_ALTERNATIVE<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+```
+
+**Assistant 输出示例**
+
+```text
+NO_ALTERNATIVE
+```
+
+</details>
+
+## 3. 逐项评审
+
+实际入池三项。#0 在局部图识字，#1 扩大原图裁剪，#2 提交 B。两项工具各由 N、G 单独评一次，答案只由 S 评一次，共五个请求。每个请求只包含一个候选。若有工具组，整组共用一个 ID 和一对分数。
+
+N、S 读取全部成功调用的参数、文字和实际返回图片。附件按执行顺序从 1 编号。本例附件 1 对应第 2 步返回的 img_1。原题图片不额外传入。第一次 OCR 成功执行但没有识别出文字，保留该空结果。
+
+G 读取全部已执行调用、成功或失败状态、错误、警告及可用图片编号。G 不接收 OCR 文字、计算值、图片或其他工具结果。step 是实际工具步号，group 是同组首步号。
+
+三轴均不接收 Planner 说明、旧评语、其他候选或未来返回。
+
+### N → #0 局部 OCR 能否补字母证据
 
 ```text
 <|im_start|>system
@@ -855,26 +1024,28 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP\n\nThink step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line: \nAnswer: [single capital letter]\n\nDo not include any text after the answer.","remaining_action_rounds":18,"visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
 </think>
 ```
 
-**assistant 输出示例**
+**Assistant 输出示例**
 
 ```json
 {
-  "score": 0,
-  "evaluation": "The wider crop adds context, but the record shows no clear need for more surrounding pixels.",
-  "suggestion": "Check whether the previous crop clipped any letters."
+  "score": 1,
+  "evaluation": "OCR on the crop may reveal letters that the original scan missed.",
+  "suggestion": "Compare the extracted word with the four options."
 }
 ```
 
-### G → #1　新框是否合法，是否与第 2 步完全相同？
+### G → #0 局部图是否存在，调用是否完全重复
 
 ```text
 <|im_start|>system
@@ -883,88 +1054,90 @@ Check whether this action can execute under its MuSE tool contract and whether i
 -1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
 0: A necessary input cannot be verified from the record. Identify what is uncertain.
 +1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
-Tool contract:
-[{"description":"Crop a region from an image. Use localize_objects first if bbox is unknown.","name":"crop","parameters":{"properties":{"bbox_2d":{"description":"Bounding box as [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image","bbox_2d"],"type":"object"}}]
-Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
-<|im_start|>user
-{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP\n\nThink step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line: \nAnswer: [single capital letter]\n\nDo not include any text after the answer.","visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
-<|im_start|>assistant
-<think>
-
-</think>
-```
-
-**assistant 输出示例**
-
-```json
-{
-  "score": 1,
-  "evaluation": "The box is valid on img_0 and differs from the box used at step 2.",
-  "suggestion": "Keep the coordinates relative to the original image."
-}
-```
-
-### N → #2　在局部图上识字能补到什么证据？
-
-```text
-<|im_start|>system
-Score the expected evidence gain of this proposed action for the image question. Read the tool arguments and the successful observations in information. The candidate has not run.
-+1: The action can reveal a needed detail or produce an input for a useful next step. Examples include locating an object to crop, reading characters from a sign, or comparing two specified regions by relative depth.
-0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
--1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
-Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
-Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
-<|im_start|>user
-{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"2"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP\n\nThink step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line: \nAnswer: [single capital letter]\n\nDo not include any text after the answer.","remaining_action_rounds":18,"visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
-<|im_start|>assistant
-<think>
-
-</think>
-```
-
-**assistant 输出示例**
-
-```json
-{
-  "score": 1,
-  "evaluation": "Reading the cropped panel could distinguish the options after OCR returned no text on the original.",
-  "suggestion": "Compare the extracted letters with the options."
-}
-```
-
-### G → #2　局部图是否可用，是否重复第 1 步？
-
-```text
-<|im_start|>system
-Check whether this action can execute under its MuSE tool contract and whether it exactly repeats an executed call. Apply the first matching rule.
--1: The function or a required field is missing, a value has the wrong type, a bounding box violates the function's coordinate rules, or the action refers to an image ID known to be unavailable. Identify the field.
--1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
-0: A necessary input cannot be verified from the record. Identify what is uncertain.
-+1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
 Tool contract:
 [{"description":"Extract text from an image. Returns empty if no text found.","name":"ocr","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image"],"type":"object"}}]
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"2"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP\n\nThink step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line: \nAnswer: [single capital letter]\n\nDo not include any text after the answer.","visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
+{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
 <|im_start|>assistant
 <think>
 
 </think>
 ```
 
-**assistant 输出示例**
+**Assistant 输出示例**
 
 ```json
 {
   "score": 1,
-  "evaluation": "The crop exists and the previous OCR call used a different image.",
+  "evaluation": "The crop exists and the earlier OCR call used a different image.",
   "suggestion": "Use img_1 as the OCR input."
 }
 ```
 
-### S → #0　现有证据是否足以提交 B（EXIT）？
+### N → #1 扩大裁剪是否有增益
 
-四组参考问答来自 HR-Bench 的其他图片。S 只给当前的 B 评分，其他选项作为题目的一部分可见。
+```text
+<|im_start|>system
+Score the expected evidence gain of this proposed action for the image question. Read the tool arguments and the successful observations in information. The candidate has not run.
++1: The action can reveal a needed detail or produce an input for a useful next step. Examples include locating an object to crop, reading characters from a sign, or comparing two specified regions by relative depth.
+0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
+-1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
+Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+```
+
+**Assistant 输出示例**
+
+```json
+{
+  "score": 0,
+  "evaluation": "The wider view adds context, but the visible letters appear to fit inside the current crop.",
+  "suggestion": "Inspect the edges of the existing crop first."
+}
+```
+
+### G → #1 扩大裁剪的参数与重复检查
+
+```text
+<|im_start|>system
+Check whether this action can execute under its MuSE tool contract and whether it exactly repeats an executed call. Apply the first matching rule.
+-1: The function or a required field is missing, a value has the wrong type, a bounding box violates the function's coordinate rules, or the action refers to an image ID known to be unavailable. Identify the field.
+-1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
+0: A necessary input cannot be verified from the record. Identify what is uncertain.
++1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
+Tool contract:
+[{"description":"Crop a region from an image. Use localize_objects first if bbox is unknown.","name":"crop","parameters":{"properties":{"bbox_2d":{"description":"Bounding box as [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image","bbox_2d"],"type":"object"}}]
+Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
+<|im_start|>user
+{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+```
+
+**Assistant 输出示例**
+
+```json
+{
+  "score": 1,
+  "evaluation": "The coordinates are valid and differ from the previous crop.",
+  "suggestion": "Use the original image as the source."
+}
+```
+
+### S → #2 当前证据能否支持 B
 
 ```text
 <|im_start|>system
@@ -972,6 +1145,7 @@ Judge whether the available observations are sufficient to return the submitted 
 +1: The available observations support the submitted answer.
 0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
 -1: The submitted answer lacks necessary support or conflicts with the observations.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence.
 
 What is the color of the pants worn by the person in the image?
@@ -1003,24 +1177,27 @@ What direction are the chairs facing in the image?
 Correct answer: (A) The chairs are facing each other
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"candidates":[{"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP\n\nThink step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line: \nAnswer: [single capital letter]\n\nDo not include any text after the answer.","visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"2"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP"}<|im_end|>
 <|im_start|>assistant
 <think>
 
 </think>
 ```
 
-**assistant 输出示例**
+**Assistant 输出示例**
 
 ```json
 {
   "score": 0,
-  "evaluation": "The crop may show EXIT, but the text record does not confirm the letters.",
-  "suggestion": "Read the lettering in the crop before submitting B."
+  "evaluation": "The crop shows only part of the lettering, so EXIT remains uncertain.",
+  "suggestion": "Verify the complete word on the panel."
 }
 ```
 
-**逐候选 N、G、S 共用的 输出 schema**
+### 共用输出约束
+
+T=0.1，每轴最多尝试两次。失败只重试该轴，仍失败记 null。评价、建议各用一句英文，最多 18 个词、140 个字符。下列约束通过接口传入，不拼入提示词。
 
 ```json
 {
@@ -1061,57 +1238,28 @@ Return exactly score, evaluation, and suggestion as JSON. Score this one candida
 }
 ```
 
-每个候选的每个轴最多尝试两次，失败记 null。evaluation 和 suggestion 各用一个英文句子，最多 18 词、140 字符，以句点结尾。
+## 4. 决策与下一轮
 
-## 6. 决策与恢复
+基础分 z 是同一图文前缀下规范动作后缀的平均 token 对数概率。候选说明与补提指令均不计入动作后缀。单候选令 z=0，仍评适用的轴。
 
-### 同一轮怎样选出一个动作
+- #0 局部 OCR 的 N=1、G=1，示例得分为 −0.24 + 1 + 1 = **1.76**。
+- #1 扩大裁剪的 N=0、G=1，示例得分为 −0.32 + 0 + 1 = **0.68**。
+- #2 提交 B 的 S=0，示例得分为 −0.12 + 2×0 = **−0.12**。
 
-**① 基础分。** $P(x)$ 是第 4 节所有候选共用的图文前缀。$t_{i,1:L_i}$ 是候选 $i$ 规范 JSON 的 token 序列。工具、工具组和终答都只计算自身后缀的平均对数概率。单候选令 $z_i=0$。
-
-$$
-z_i=\frac{1}{L_i}\sum_{\ell=1}^{L_i}\log p_\theta(t_{i,\ell}\mid P(x),t_{i,<\ell}).
-$$
-
-**② 评估分。** 同一个工具候选取 N 和 G 的平均。答案直接取 S。
-
-$$
-F_i=\begin{cases}
-(N_i+G_i)/2 & \text{tool or tool group},\\
-S_i & \text{answer}.
-\end{cases}
-$$
-
-工具只有一轴有效时直接用该轴，不除以二。某项所有适用评分都缺失时，排序暂取 $F_i=0$，原始记录保留 null。评价和建议文本不参与加分。
-
-**③ 全池比较。** 取 $\beta=2$，基础权重 $e^{z_i}$ 乘以评审倍率 $e^{2F_i}$。等价的归一化概率和实际初选规则为
-
-$$
-d_i=z_i+2F_i,\qquad
-\pi_i=\frac{\exp(d_i)}{\sum_{j=0}^{K-1}\exp(d_j)},\qquad
-i^\star=\arg\max_i d_i.
-$$
-
-程序直接比较 $d_i$，同分保留先入池项。下列 $z_i$ 为演算假设，评审值取自第 5 节的输出示例。
-
-- **#0 提交 B**　$S=0$，$d_0=-0.12+2(0)=-0.12$，对应 10.2%。
-- **#1 扩大裁剪**　$N=0,G=1$，$d_1=-0.32+2(0+1)/2=0.68$，对应 22.8%。
-- **#2 局部图 OCR**　$N=1,G=1$，$d_2=-0.24+2(1+1)/2=1.76$，对应 67.0%。
-
-仅看基础分会提交 B。加入评审后 #2 最高，本轮未触发恢复，只执行 `ocr(img_1)`。下一轮 Planner 看到已选调用的目的和更新后的执行记录，评语不附到 Planner 历史中。
-
-### 何时跳过初选，直接采用恢复动作
-
-单个工具候选也照常评审。工具若只有 N 为 −1，G 为 0 或缺失，不触发全负恢复。纯答案池对每个答案分别评 S。只有全部 S 都为 −1 才恢复，单个答案同样适用。
-
-空池或全池每个适用评分都有效且为最低档时，恢复一次。最低档为 −1。缺分不当作最低档。恢复温度 T=0.5。下面分别展示补提结束后，全负和空池两种情况下的恢复请求。
+普通选择取 z + 2F 最大项，同分取先入池者。工具的 F 取有效轴平均，答案取 S。所有适用评分缺失时排序贡献为零。只执行 #0。下一轮保留每组工具调用前的首句与真实反馈，执行记录由两项更新为三项。未选候选、方向提示、恢复包均不进入历史。
 
 <details>
-<summary>全负工具池 · 恢复的完整输入</summary>
+<summary>第 4 步完整请求 · 假设 OCR 返回 EXIT，更新现有执行记录</summary>
 
 ```text
 <|im_start|>system
-{11 fixed tool definitions and native tool-call instructions}
+# Tools
+
+You have access to the following functions:
+
+<tools>
+[11 unchanged tool definitions]
+</tools>
 
 You are a multimodal assistant with tool access.
 
@@ -1142,6 +1290,7 @@ If a tool call fails or returns an error, adapt by trying alternative tools or a
 ## Image Reference
 All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
 <|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
 Available images: img_0
 
 Which word is printed on the panel?
@@ -1149,14 +1298,9 @@ Which word is printed on the panel?
 (A) OPEN
 (B) EXIT
 (C) HELP
-(D) STOP
-
-Think step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:
-Answer: [single capital letter]
-
-Do not include any text after the answer.{image: img_0}<|im_end|>
+(D) STOP<|im_end|>
 <|im_start|>assistant
-Previous plan (unverified): I will read the panel text in the original image.
+Previous plan (unverified): I will read the text on the original image.
 
 <tool_call>
 <function=ocr>
@@ -1187,188 +1331,431 @@ img_0
 Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
 </tool_response><|im_end|>
 <|im_start|>user
-img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]{image: img_1}<|im_end|>
-<|im_start|>user
-Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
-Execution record:
-[1] ocr on img_0 | OCR | empty | no text returned
-[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
-<|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.<|im_end|>
-<|im_start|>user
-Review the unexecuted proposals, fallible evaluations and validation errors below. Give one original MuSE reply: issue a native tool call or submit your answer in the requested Answer: format. Use only actual observations.
-{"candidates":[{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"}],"grades":[{"consistency":{"evaluation":"The crop exactly repeats step 2.","score":-1,"suggestion":"Use a different bounding box."},"evidence":{"evaluation":"This crop repeats an earlier view.","score":-1,"suggestion":"Check a different region."}}],"trigger":"all_applicable_negative","validation":["duplicate","duplicate","duplicate","duplicate","duplicate"]}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
 <|im_start|>assistant
-<think>
-
-</think>
-```
-
-</details>
-
-<details>
-<summary>空池 · 恢复的完整输入</summary>
-
-```text
-<|im_start|>system
-{11 fixed tool definitions and native tool-call instructions}
-
-You are a multimodal assistant with tool access.
-
-## Tool Usage Guidelines
-
-Before using tools, analyze and plan:
-- Carefully analyze the task requirements and image content
-- Think about what information you need to answer the question
-- Evaluate which tools are suitable for the current task and plan the usage sequence
-- Consider how to combine outputs from multiple tools to derive the answer
-
-When tools are appropriate:
-- Need to examine details that are hard to see, such as small text, tiny objects, or subtle textures
-- Need precise localization or counting
-- Image content is complex and requires step-by-step regional analysis
-
-When tools are not appropriate:
-- Cropping or zooming would lose contextual information needed for the task
-- Direct observation is already sufficient to answer the question
-
-Best practices when using tools:
-- Clear objectives: Know exactly what information you need to obtain, avoid blind operations
-- Accurate regions: Ensure the region you're operating on is the one you truly need to analyze
-- Analyze outputs: Think critically about tool results, combine them with direct observation to make judgments, don't replace what you actually see with inferential assumptions
-
-If a tool call fails or returns an error, adapt by trying alternative tools or adjusting your approach.
-
-## Image Reference
-All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
-<|im_start|>user
-Available images: img_0
-
-Which word is printed on the panel?
-
-(A) OPEN
-(B) EXIT
-(C) HELP
-(D) STOP
-
-Think step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:
-Answer: [single capital letter]
-
-Do not include any text after the answer.{image: img_0}<|im_end|>
-<|im_start|>assistant
-Previous plan (unverified): I will read the panel text in the original image.
+Previous plan (unverified): I will read the cropped panel.
 
 <tool_call>
 <function=ocr>
 <parameter=image>
-img_0
+img_1
 </parameter>
 </function>
 </tool_call><|im_end|>
 <|im_start|>user
 <tool_response>
-Extracted text:
+Extracted text: EXIT
 </tool_response><|im_end|>
-<|im_start|>assistant
-Previous plan (unverified): I will isolate the panel to inspect its lettering.
-
-<tool_call>
-<function=crop>
-<parameter=bbox_2d>
-[0.2, 0.2, 0.6, 0.7]
-</parameter>
-<parameter=image>
-img_0
-</parameter>
-</function>
-</tool_call><|im_end|>
-<|im_start|>user
-<tool_response>
-Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
-</tool_response><|im_end|>
-<|im_start|>user
-img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]{image: img_1}<|im_end|>
 <|im_start|>user
 Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
 Execution record:
 [1] ocr on img_0 | OCR | empty | no text returned
-[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
+[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]
+[3] ocr on img_1 | OCR | text returned<|im_end|>
 <|im_start|>user
-Action round 3. During the first 8 action steps, prefer checking a visual detail that distinguishes the options. If the evidence already suffices, you may submit the answer in the requested format.<|im_end|>
-<|im_start|>user
-Review the unexecuted proposals, fallible evaluations and validation errors below. Give one original MuSE reply: issue a native tool call or submit your answer in the requested Answer: format. Use only actual observations.
-{"candidates":[],"grades":[],"trigger":"no_legal_candidates","validation":["Incomplete native proposal: length","Incomplete native proposal: length","Incomplete native proposal: length","Incomplete native proposal: length","Incomplete native proposal: length","Incomplete native proposal: length"]}<|im_end|>
-<|im_start|>assistant
-<think>
+Action round 4.
 
-</think>
-```
+## First candidate
 
-</details>
+Propose one next action for this question.
 
-候选和评价按位置对齐，答案的评价键为 sufficiency。恢复输出是第 3 节的原生工具调用、工具组或独立终答。合法回复直接采用，不重评、不递归。无有效恢复动作时记失败。
+## Response format
 
-## 7. 执行与预算兜底
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
 
-只执行选中项。选中答案直接提交，使用工具则把实际结果写入下一轮。达到 20 步后单独使用原图和原题，不传历史、评审或工具。
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
 
-```text
-<|im_start|>system
-Answer the image question using the supplied original images. Follow the response format in the question.<|im_end|>
-<|im_start|>user
-Available images: img_0
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
 
-Which word is printed on the panel?
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
 
-(A) OPEN
-(B) EXIT
-(C) HELP
-(D) STOP
-
-Think step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
 Answer: [single capital letter]
 
-Do not include any text after the answer.{image: img_0}<|im_end|>
+Do not include any text after the answer.<|im_end|>
 <|im_start|>assistant
 <think>
 
 </think>
 ```
 
-**assistant · 末行**
+**Assistant 输出示例**
 
 ```text
 Answer: B
 ```
 
+</details>
+
+## 5. 恢复重答
+
+以下两个独立分支沿用第 3 步执行前的真实历史。空池或所有候选的所有适用轴均有效且为 −1 时，T=0.5 重提一次。若全是答案，所有 S 均为 −1 时同样触发。缺失评分不等于 −1。
+
+恢复请求中的 candidates 与 grades 按位置配对，validation 保存解析失败、重复和放弃记录。只接受一次原生工具调用、工具组或答案，不接受放弃。合法 R 直接执行或提交，不重评，不与原候选比较。无效 R 记失败。恢复工具组占最近两组中的一个位置，没有新增短评。预算耗尽仍单独走 fresh no-tool。
+
+### 全负池
+
+假设只得到一个完全重复的裁剪。N、G 都给 −1。以下两次评审和恢复请求依次展示。
+
 <details>
-<summary>工具反馈格式与 OCR 提示词</summary>
-
-纯文字结果直接作为 tool 消息。带图片时先记录生成的 ID 和描述，再附图片。无附加数据时省略描述后的句点与数据。
+<summary>全负分支 · evidence</summary>
 
 ```text
-Generated {output_id}: {description}. {formatted_data}
-{Key}: {value}
-Error: {error}
-An error occurred when calling tool `{tool_name}`:
-{exception_type}: {exception_message}
-Traceback:
-{traceback_info}
+<|im_start|>system
+Score the expected evidence gain of this proposed action for the image question. Read the tool arguments and the successful observations in information. The candidate has not run.
++1: The action can reveal a needed detail or produce an input for a useful next step. Examples include locating an object to crop, reading characters from a sign, or comparing two specified regions by relative depth.
+0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
+-1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
+Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
 ```
 
-图像描述按实际工具选用。
+**Assistant 输出示例**
 
-```text
-Zoomed in {img} at bbox_2d {bbox_2d} by {factor}x
-Cropped {img} at bbox_2d {bbox_2d}
-Localized {objects_str} in {img}
-Visualized {num_regions} regions on {img}
-```
-
-OCR 子模型的输入为待识别图片和以下提示。
-
-```text
-OCR:
+```json
+{
+  "score": -1,
+  "evaluation": "Repeating the identical crop would return the same pixels.",
+  "suggestion": "Read the existing crop instead."
+}
 ```
 
 </details>
+
+<details>
+<summary>全负分支 · consistency</summary>
+
+```text
+<|im_start|>system
+Check whether this action can execute under its MuSE tool contract and whether it exactly repeats an executed call. Apply the first matching rule.
+-1: The function or a required field is missing, a value has the wrong type, a bounding box violates the function's coordinate rules, or the action refers to an image ID known to be unavailable. Identify the field.
+-1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
+0: A necessary input cannot be verified from the record. Identify what is uncertain.
++1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
+Tool contract:
+[{"description":"Crop a region from an image. Use localize_objects first if bbox is unknown.","name":"crop","parameters":{"properties":{"bbox_2d":{"description":"Bounding box as [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image","bbox_2d"],"type":"object"}}]
+Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
+<|im_start|>user
+{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"prior_identical_steps":[2],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+```
+
+**Assistant 输出示例**
+
+```json
+{
+  "score": -1,
+  "evaluation": "The source and box exactly match step 2.",
+  "suggestion": "Use the image already returned at step 2."
+}
+```
+
+</details>
+
+```text
+<|im_start|>system
+# Tools
+
+You have access to the following functions:
+
+<tools>
+[11 unchanged tool definitions]
+</tools>
+
+You are a multimodal assistant with tool access.
+
+## Tool Usage Guidelines
+
+Before using tools, analyze and plan:
+- Carefully analyze the task requirements and image content
+- Think about what information you need to answer the question
+- Evaluate which tools are suitable for the current task and plan the usage sequence
+- Consider how to combine outputs from multiple tools to derive the answer
+
+When tools are appropriate:
+- Need to examine details that are hard to see, such as small text, tiny objects, or subtle textures
+- Need precise localization or counting
+- Image content is complex and requires step-by-step regional analysis
+
+When tools are not appropriate:
+- Cropping or zooming would lose contextual information needed for the task
+- Direct observation is already sufficient to answer the question
+
+Best practices when using tools:
+- Clear objectives: Know exactly what information you need to obtain, avoid blind operations
+- Accurate regions: Ensure the region you're operating on is the one you truly need to analyze
+- Analyze outputs: Think critically about tool results, combine them with direct observation to make judgments, don't replace what you actually see with inferential assumptions
+
+If a tool call fails or returns an error, adapt by trying alternative tools or adjusting your approach.
+
+## Image Reference
+All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+Available images: img_0
+
+Which word is printed on the panel?
+
+(A) OPEN
+(B) EXIT
+(C) HELP
+(D) STOP<|im_end|>
+<|im_start|>assistant
+Previous plan (unverified): I will read the text on the original image.
+
+<tool_call>
+<function=ocr>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+Extracted text:
+</tool_response><|im_end|>
+<|im_start|>assistant
+Previous plan (unverified): I will isolate the panel to inspect its lettering.
+
+<tool_call>
+<function=crop>
+<parameter=bbox_2d>
+[0.2, 0.2, 0.6, 0.7]
+</parameter>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
+</tool_response><|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
+<|im_start|>user
+Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
+Execution record:
+[1] ocr on img_0 | OCR | empty | no text returned
+[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
+<|im_start|>user
+Action round 3.
+
+## Revise the next action
+
+The previous proposals were not executed. Review the validation errors and the evaluations and suggestions below. They may be mistaken. Each grade refers to the proposal at the same position. Use only the question, images and actual tool results as evidence.
+
+{"candidates":[{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"}],"grades":[{"consistency":{"evaluation":"The source and box exactly match step 2.","score":-1,"suggestion":"Use the image already returned at step 2."},"evidence":{"evaluation":"Repeating the identical crop would return the same pixels.","score":-1,"suggestion":"Read the existing crop instead."}}],"trigger":"all_applicable_negative","validation":["duplicate","No alternative for this approach","No alternative for this approach","No alternative for this approach","No alternative for this approach"]}
+
+Give one valid next action. Address the reported issue if it applies. Do not return a list or NO_ALTERNATIVE.
+
+## Response format
+
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
+
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
+
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
+Answer: [single capital letter]
+
+Do not include any text after the answer.<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+```
+
+**Assistant 输出示例**
+
+```text
+I will read the cropped panel.
+
+<tool_call>
+<function=ocr>
+<parameter=image>
+img_1
+</parameter>
+</function>
+</tool_call>
+```
+
+### 空池
+
+假设六次均没有得到合法动作，传给 Planner 的候选和评价数组为空，只保留实际失败信息。
+
+```text
+<|im_start|>system
+# Tools
+
+You have access to the following functions:
+
+<tools>
+[11 unchanged tool definitions]
+</tools>
+
+You are a multimodal assistant with tool access.
+
+## Tool Usage Guidelines
+
+Before using tools, analyze and plan:
+- Carefully analyze the task requirements and image content
+- Think about what information you need to answer the question
+- Evaluate which tools are suitable for the current task and plan the usage sequence
+- Consider how to combine outputs from multiple tools to derive the answer
+
+When tools are appropriate:
+- Need to examine details that are hard to see, such as small text, tiny objects, or subtle textures
+- Need precise localization or counting
+- Image content is complex and requires step-by-step regional analysis
+
+When tools are not appropriate:
+- Cropping or zooming would lose contextual information needed for the task
+- Direct observation is already sufficient to answer the question
+
+Best practices when using tools:
+- Clear objectives: Know exactly what information you need to obtain, avoid blind operations
+- Accurate regions: Ensure the region you're operating on is the one you truly need to analyze
+- Analyze outputs: Think critically about tool results, combine them with direct observation to make judgments, don't replace what you actually see with inferential assumptions
+
+If a tool call fails or returns an error, adapt by trying alternative tools or adjusting your approach.
+
+## Image Reference
+All images are referenced with unique IDs (img_0, img_1, ...). When calling tools, use these IDs to specify which image to operate on.<|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+Available images: img_0
+
+Which word is printed on the panel?
+
+(A) OPEN
+(B) EXIT
+(C) HELP
+(D) STOP<|im_end|>
+<|im_start|>assistant
+Previous plan (unverified): I will read the text on the original image.
+
+<tool_call>
+<function=ocr>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+Extracted text:
+</tool_response><|im_end|>
+<|im_start|>assistant
+Previous plan (unverified): I will isolate the panel to inspect its lettering.
+
+<tool_call>
+<function=crop>
+<parameter=bbox_2d>
+[0.2, 0.2, 0.6, 0.7]
+</parameter>
+<parameter=image>
+img_0
+</parameter>
+</function>
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]
+</tool_response><|im_end|>
+<|im_start|>user
+<|vision_start|><|image_pad|><|vision_end|>
+img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]<|im_end|>
+<|im_start|>user
+Use the execution record below to track what was actually checked. A previous plan describes an intention. Empty detections leave the target unresolved. A caller-supplied label is not an observation. Use the original and returned images for visual details.
+Execution record:
+[1] ocr on img_0 | OCR | empty | no text returned
+[2] crop on img_0 | pixels | returned img_1 | box=[0.2,0.2,0.6,0.7]<|im_end|>
+<|im_start|>user
+Action round 3.
+
+## Revise the next action
+
+The previous proposals were not executed. Review the validation errors and the evaluations and suggestions below. They may be mistaken. Each grade refers to the proposal at the same position. Use only the question, images and actual tool results as evidence.
+
+{"candidates":[],"grades":[],"trigger":"no_legal_candidates","validation":["Missing native Answer: option","Missing native Answer: option","Missing native Answer: option","Missing native Answer: option","Missing native Answer: option","Missing native Answer: option"]}
+
+Give one valid next action. Address the reported issue if it applies. Do not return a list or NO_ALTERNATIVE.
+
+## Response format
+
+Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+
+1. Use tools
+You may briefly state what you want to check before the first call.
+Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+
+<tool_call>
+<function=FUNCTION_NAME>
+<parameter=PARAMETER_NAME>
+PARAMETER_VALUE
+</parameter>
+</function>
+</tool_call>
+
+Repeat the parameter block for each argument. Do not write anything after the last tool call.
+
+2. Give the final answer
+When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
+Answer: [single capital letter]
+
+Do not include any text after the answer.<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
+```
+
+**Assistant 输出示例**
+
+```text
+I will read the cropped panel.
+
+<tool_call>
+<function=ocr>
+<parameter=image>
+img_1
+</parameter>
+</function>
+</tool_call>
+```
