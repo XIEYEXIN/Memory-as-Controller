@@ -377,6 +377,14 @@ class MultimodalAgent(BasicAgent):
                     }
                 return error_msg
 
+            if response.get("retry_feedback"):
+                # No tool ID or observation exists for an incomplete model response.
+                feedback = response["retry_feedback"]
+                conversation_history.append({"role": "user", "content": feedback})
+                history.append({"iteration": total_turns, "failed_action": feedback})
+                action_turns += 1
+                continue
+
             tool_calls = response.get("tool_calls", [])
 
             if tool_calls:

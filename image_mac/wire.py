@@ -29,7 +29,7 @@ class Wire:
         response.raise_for_status()
         return response.json()
 
-    async def generation(self,messages,temperature,seed,budget,stage,*,schema=None,tools=None):
+    async def generation(self,messages,temperature,seed,budget,stage,*,schema=None,tools=None,n=1):
         body=dict(messages=messages,chat_template_kwargs={'enable_thinking':False})
         if tools:
             body.update(tools=tools,tool_choice='auto')
@@ -48,18 +48,26 @@ class Wire:
             body['response_format']=schema
         if tools:
             body['logit_bias']={147926:-100,151478:-100,30543:-100}
+        if n != 1:
+            body['n'] = n
         result=await self.post('/v1/chat/completions',dict(body,max_tokens=min(budget,available),temperature=temperature,seed=seed))
-        choice=result['choices'][0]
-        self.emit('generation',stage=stage,seed=seed,temperature=temperature,input_tokens=len(tokens),requested=budget,effective=min(budget,available),finish=choice['finish_reason'])
-        message=choice['message']
-        if tools and self.parser is not None:
-            if result.get('prompt_token_ids')!=tokens:
-                raise RuntimeError('Generation prefix differs from verified native tool prompt')
-            from vllm.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
-            request=ChatCompletionRequest(model=self.model,messages=[],tools=tools)
-            parsed=self.parser.extract_tool_calls(message.get('content') or '',request)
-            message=dict(content=(parsed.content or '').removesuffix('<|im_end|>'),tool_calls=[t.model_dump() for t in parsed.tool_calls])
-        return message,choice['finish_reason']
+        choices=sorted(result['choices'], key=lambda item: item.get('index',0))
+        if [item.get('index',0) for item in choices] != list(range(n)):
+            raise ValueError('Incomplete or duplicate completion indices')
+        replies=[]
+        for choice in choices:
+            self.emit('generation',stage=stage,seed=seed,temperature=temperature,input_tokens=len(tokens),requested=budget,effective=min(budget,available),finish=choice['finish_reason'],**({'choice_index':choice['index'],'n':n} if n>1 else {}))
+            message=choice['message']
+            if tools and self.parser is not None and choice['finish_reason'] != 'length':
+                if result.get('prompt_token_ids')!=tokens:
+                    raise RuntimeError('Generation prefix differs from verified native tool prompt')
+                from vllm.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
+                request=ChatCompletionRequest(model=self.model,messages=[],tools=tools)
+                parsed=self.parser.extract_tool_calls(message.get('content') or '',request)
+                message=dict(content=(parsed.content or '').removesuffix('<|im_end|>'),tool_calls=[t.model_dump() for t in parsed.tool_calls])
+            replies.append((message,choice['finish_reason']))
+
+        return replies[0] if n==1 else replies
 
     async def logits(self,context,calls):
         from .prompts import BASE

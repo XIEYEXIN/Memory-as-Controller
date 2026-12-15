@@ -57,7 +57,17 @@ def examples(root,bench,evaluation):
         if len(selected)==4:return '\n\n'.join(selected)
     raise ValueError('Four separate exploration examples required')
 
+REACT_FAILURE = ("The previous action failed because the response reached the generation length limit. "
+                 "No tool was executed and no observation was produced. "
+                 "Choose the next action using the existing evidence. Keep your response concise.")
+
 class ImageAgent(MultimodalAgent):
+    async def fresh_no_tool(self):
+        self.wire.mm_kwargs = self.original_mm_kwargs
+        return await self.wire.generation(
+            [dict(role='system', content=prompts.FRESH), self.original], 0.1,
+            stable_seed(self.decode_seed, self.sample, 'notool'), 10000, 'notool')
+
     async def _call_llm(self,system_prompt,conversation_history,tools=None,tool_choice=None):
         history=conversation_history
         wire_history=feedback_history(history,self.selected) if self.mode!='react' else history
@@ -72,17 +82,24 @@ class ImageAgent(MultimodalAgent):
         self.wire.mm_kwargs=mm_kwargs
         step=sum(m['role']=='tool' for m in history)
         self.turn+=1
-        if step==0:self.original=messages[1]
+        if self.mode=='react':
+            step += sum(m.get('role') == 'user' and m.get('content') == REACT_FAILURE for m in history)
+        if step == 0:
+            self.original = messages[1]
+            self.original_mm_kwargs = mm_kwargs.copy()
         if self.mode == 'notool':
-            reply, end = await self.wire.generation(
-                [dict(role='system', content=prompts.FRESH), self.original], 0.1,
-                stable_seed(self.decode_seed, self.sample, 'notool'), 10000, 'notool')
+            reply, end = await self.fresh_no_tool()
             if end != 'stop' or not reply.get('content'):
                 raise ValueError(f'Incomplete no-tool reply: {end}')
             return {'answer': reply['content'], 'tool_calls': []}
         if self.mode=='react':
             msg,end=await self.wire.generation(messages,0.7 if self.paper else 0.1,
                 stable_seed(self.decode_seed,self.sample,step,'react'),40000 if self.paper else 10000,'react',tools=tools)
+            if end == 'length':
+                self.wire.emit('react_truncated', step=step, feedback=REACT_FAILURE, executed=False)
+                return dict(retry_feedback=REACT_FAILURE)
+            if len(msg.get('tool_calls') or []) > self.max_iterations-step:
+                msg = dict(msg, tool_calls=msg['tool_calls'][:self.max_iterations-step])
             if end not in ('stop','tool_calls') or not (msg.get('content') or msg.get('tool_calls')):
                 raise ValueError(f'Incomplete ReAct reply: {end}')
             self.wire.emit('react_action',functions=[t['function'] for t in msg.get('tool_calls') or []])
@@ -142,6 +159,8 @@ async def run(args):
     if args.mode in ('v3-new','v3-lanes'):
         protocol.update(proposal='lanes' if args.mode=='v3-lanes' else 'native',
                         review='original',decision='linear',split='evaluation')
+    if args.mode=='react':
+        protocol.update(on_length='failed_step_feedback', on_limit='fresh_with_notool_seed')
     if args.mode!='notool' and os.getenv('MUSE_SHARED_GPU')=='1':
         from tool.gpu_client import install
         protocol['gpu_tools']=install()
@@ -201,7 +220,7 @@ async def run(args):
                     answer=result['response'];forced=False
                     if not result['success']:
                         individual_failure = (
-                            answer in ('Error calling LLM: No valid recovery action', 'Error calling LLM: Incomplete ReAct reply: length', 'Error calling LLM: Incomplete no-tool reply: length')
+                            answer in ('Error calling LLM: No valid recovery action', 'Error calling LLM: Incomplete no-tool reply: length')
                             or re.fullmatch(r'Error calling LLM: Image size \(\d+ pixels\) exceeds limit of \d+ pixels, could be decompression bomb DOS attack\.', answer)
                             or re.fullmatch(r'Error calling LLM: [a-z_]+: context exhausted \(\d+ input tokens\)', answer)
                             or re.fullmatch(r'Error calling LLM: absolute aspect ratio must be smaller than [0-9.]+, got [0-9.]+', answer)
@@ -213,19 +232,33 @@ async def run(args):
                             tmp.replace(failed)
                             continue
                         if not answer.startswith('Maximum action iterations'):raise RuntimeError(answer)
-                        if args.mode!='react':
+                        if args.mode=='react':
+                            last,end=await agent.fresh_no_tool()
+                            if end != 'stop' or not last.get('content'):
+                                if end != 'length':
+                                    raise ValueError(f'Incomplete no-tool reply: {end}')
+                                failed=out/f'unscored-{sid}.json'
+                                tmp=failed.with_suffix('.tmp')
+                                tmp.write_text(json.dumps(dict(sample_id=sid, termination='Incomplete no-tool reply: length',
+                                                               action_rounds=agent.turn, forced=True)))
+                                tmp.replace(failed)
+                                continue
+                            answer=last['content']
+                            forced=True
+                        else:
                             last,end=await wire.generation([dict(role='system',content=prompts.FRESH),agent.original],0.1,
                                 stable_seed(args.seed,agent.sample,'fresh'),10000,'fresh')
                             if end!='stop' or not last.get('content'):raise ValueError('Incomplete fresh answer')
                             answer=last['content'];forced=True
                     prediction=extract_answer(answer)
                     record=dict(sample_id=sid,answer=prediction,score=evaluate_answer(prediction,row['answer'],row['type'],row['choices']),
-                                action_rounds=0 if args.mode=='notool' else agent.turn,forced=forced,termination='fresh' if forced else ('answer' if result['success'] else 'limit'))
+                                action_rounds=0 if args.mode=='notool' else agent.turn,forced=forced,termination='fresh' if forced else 'answer')
                     tmp=out/f'.sample-{sid}.tmp';tmp.write_text(json.dumps(record));tmp.replace(out/f'sample-{sid}.json')
                     print(f"{args.bench} {args.mode} {sid} committed",flush=True)
                 finally:
                     await wire.http.aclose()
         await agent.close()
+    lock.close()
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -239,7 +272,7 @@ def main():
     profiles=p.add_mutually_exclusive_group()
     profiles.add_argument('--offline-tools', action='store_true',help='All eleven local tools; omit the two external services')
     profiles.add_argument('--local-tools',action='store_true',help='Four-tool diagnostic only')
-    p.add_argument('--client-parser',type=Path,help='Use matching local vLLM Qwen3-Coder parser on a server without auto tool parsing');p.add_argument('--paper',action='store_true',help='Use original ReAct T=0.7 and 40000 output budget')
+    p.add_argument('--client-parser',type=Path,help='Use matching local vLLM Qwen3-Coder parser on a server without auto tool parsing');p.add_argument('--paper',action='store_true',help='Use ReAct T=0.7 and 40000 output budget with the same truncation and fallback policy')
     a=p.parse_args()
     if a.paper and a.mode!='react':p.error('--paper is the ReAct protocol')
     asyncio.run(run(a))
