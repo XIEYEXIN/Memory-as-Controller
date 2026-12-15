@@ -1,4 +1,6 @@
 """Image-adapted Spatial rubrics and wire contracts."""
+import re
+
 N = """Score the expected evidence gain of this proposed action for the image question. Read the tool arguments and the successful observations in information. The candidate has not run.
 +1: The action can reveal a needed detail or produce an input for a useful next step. Examples include locating an object to crop, reading characters from a sign, or comparing two specified regions by relative depth.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
@@ -54,3 +56,11 @@ S_VISUAL = S + '\n' + VISUAL_ACCESS + """
 Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence."""
 G_STATUS = G + """
 History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure."""
+
+
+def check_sentences(row):
+    for field in ('evaluation', 'suggestion'):
+        s = row[field]
+        if (len(s) > 140 or len(s.split()) > 18 or not s.endswith('.')
+                or not re.search('[A-Za-z]',s) or re.search(r'\n|[!?。！？]|\.\s+\S',s)):
+            raise ValueError('Review sentence contract')

@@ -20,7 +20,7 @@ def tool(*names, text='Check the image.'):
 
 class Fixed(unittest.IsolatedAsyncioTestCase):
     def test_prompt_boundaries(self):
-        self.assertEqual(MAC_MODES, ('v3-lanes','v3-fixed'))
+        self.assertIn('v3-fixed',MAC_MODES)
         self.assertCountEqual([name for f in fixed.FAMILIES.values() for name in f.tools],OFFLINE)
         for i in range(6):
             text=lane_request(1,i,[],fixed_directions=True)

@@ -3,12 +3,14 @@ import argparse
 import json
 from pathlib import Path
 
+from .controller import MAC_MODES
+
 
 def summarize(directory):
     manifest = json.loads((directory / 'protocol.json').read_text())
-    if manifest['mode'] not in ('notool','react','v3-lanes','v3-fixed'):
+    if manifest['mode'] not in ('notool','react',*MAC_MODES):
         return None
-    if manifest['mode'] in ('v3-lanes','v3-fixed') and manifest.get('review') != 'returned_images':
+    if manifest['mode'] in MAC_MODES and manifest.get('review') != 'returned_images':
         return None
     if manifest['mode']=='react' and (manifest.get('parser')!='single_json' or manifest.get('on_limit')!='fresh_with_notool_seed'
                                      or manifest.get('on_length')!='failed_step_feedback'):
@@ -37,7 +39,7 @@ def summarize(directory):
     if manifest['mode']=='react':
         profile += '/revised'
     return [manifest['model'], manifest['benchmark'], str(manifest['decode_seed']),
-            manifest['mode'], manifest['backend'] if manifest['mode'] in ('v3-lanes', 'v3-fixed') else '—',
+            manifest['mode'], manifest['backend'] if manifest['mode'] in MAC_MODES else '—',
             profile, str(len(manifest['tools'])), f'{n}/{len(cohort)}',
             f'{total / n:.1%}' if n else '—', f'{rounds / n:.2f}' if n else '—']
 

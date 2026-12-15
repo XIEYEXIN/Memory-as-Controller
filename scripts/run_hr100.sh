@@ -25,7 +25,7 @@ for r in items:
         name='images/HR_Bench/images/'+image
         if not verified(root/name,files[name]):raise ValueError('Missing or damaged '+name)
 PY
-for arm in notool react v3-lanes v3-fixed; do
+for arm in notool react v3-lanes v3-fixed v3-program-g v3-joint-n; do
     "$python_bin" -m image_mac.run --mode "$arm" --offline-tools --bench HR_Bench \
         --model "$model" --url "$MODEL_URL" --seed 42 --data "$MUSE_DATA" \
         --out "$MUSE_OUT/$model/HR_Bench/decode-seed-42/$arm" "${extra[@]}"

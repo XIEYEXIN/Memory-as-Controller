@@ -2,14 +2,18 @@
 
 [历史成绩](docs/evaluation/seeds.md) · [基准与数据](docs/evaluation/README.md) · [配对诊断](docs/diagnosis/README.md) · [轨迹复核](docs/diagnosis/cases.md) · [历史研究分析](docs/analysis/README.md)
 
-分支 `image/museagent` 使用 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具、图片编号和执行循环。四个入口共用 Qwen3.5-9B Instruct、题单和解码种子。历史结果来自旧协议，不用于表示本次消融的表现。
+分支 `image/museagent` 使用 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具、图片编号和执行循环。六个入口共用 Qwen3.5-9B Instruct、题单和解码种子。历史结果来自旧协议，不用于表示本次消融的表现。
 
-## 四种方法
+## 三个对照与三个独立消融
 
 - **[No-tool](#no-tool)** · `notool`。原始图片、问题和选项 → 一次作答。T=0.1，动作轮数为 0。
 - **[ReAct](docs/react/README.md)** · `react`。每次生成一个 JSON 工具调用或一个答案。T=0.1。
 - **[MaC v3-lanes](docs/v3-lanes/README.md)** · `v3-lanes`。根据尚缺的证据逐次补提，五个补提方向均可提出工具、答案或放弃。
 - **[消融 1 · 固定方向多采样](docs/ablations/v3-fixed/README.md)** · `v3-fixed`。用固定的工具类别约束四次补提，保留自由首提和一次自由补提。所有候选均由模型提出。
+- **[消融 2 · 程序校验 G](docs/ablations/v3-program-g/README.md)** · `v3-program-g`。在 v3-lanes 的候选池上做合法性与重复过滤，只让模型评 N 和 S。
+- **[消融 3 · 联合四档 N 与加权决策](docs/ablations/v3-joint-n/README.md)** · `v3-joint-n`。在 v3-lanes 的候选池上联合评 N，保留逐项模型 G 和 S，提高工具评审的决策权重。
+
+三个消融分别与 v3-lanes 比较，互不叠加。消融 3 将联合输入、四档评分和调权放在一组，不能据此单独估计其中任一项的效果。
 
 ## No-tool
 
@@ -21,7 +25,7 @@ system 使用 FRESH，user 包含原始图片、图片编号、问题、选项�
 
 ## MaC 的提案与决策
 
-两个 MaC 版本的首提 T=0，之后 T=1。每次只提一项，最多六次提案，四个不同合法候选即停。放弃当前方向不会终止整轮。未选候选不执行。
+四个 MaC 版本的首提 T=0，之后 T=1。每次只提一项，最多六次提案，四个不同合法候选即停。放弃当前方向不会终止整轮。未选候选不执行。
 
 **v3-lanes** 的五次补提依次检查目标或缺失观察、换区域或测量、是否足以作答、独立核验、其他遗漏路径。
 
@@ -35,13 +39,13 @@ system 使用 FRESH，user 包含原始图片、图片编号、问题、选项�
 
 本轮池中已包含某类工具则跳过对应受限方向。组内任一函数越类即整组拒绝。跳过不补位，后续请求沿用原方向编号派生种子。恢复仍允许提交答案或任意合法工具。程序只做校验、去重和跳过，不生成裁剪或其他候选。
 
-### 两种 MaC 的共同流程
+### 基本流程与评审分支
 
 1. **输入**　11 个工具定义和说明 → 原图、题目和选项 → 完整已选调用、调用前说明、文字与图片反馈 → 本轮提案要求和输出格式。最近两组已选工具的反馈之后临时附执行前短评。
 2. **提案**　每次只使用已经执行的历史。本轮已入池候选另列为未执行动作。跳过方向和短评不改变实际工具步数。
-3. **解析**　无工具的回复从末尾 `Answer: A` 等取选项，内部表示为 `ReturnAnswer`。检查工具名、参数 JSON Schema、组大小与选项范围。多个原生函数合成一个 `ToolGroup`，禁止组中混入 ReturnAnswer。按解析后整项相等去重，组内顺序有影响。合法只代表通过这层校验。
+3. **解析与过滤**　无工具的回复从末尾 `Answer: A` 等取选项，内部表示为 `ReturnAnswer`。检查工具名、参数 JSON Schema、组大小与选项范围。多个原生函数合成一个 `ToolGroup`，禁止组中混入 ReturnAnswer。按解析后整项相等去重，组内顺序有影响。消融 2 在提案结束后额外检查历史重复与执行前提，排除整项后不补采。
 4. **同前缀重算基础分**　多候选时，在相同图文消息后接 ACTION、函数说明和 BASE。逐候选将规范 JSON 作为未结束的 assistant 尾部，用 `prompt_logprobs` 一次读取该动作各位置真实 token 的条件 logprob。核验切分边界、前缀 token 完全一致、数值有限。取后缀均值，排除解释、补提方向和其余候选。K 个候选发 K 条评分请求，单候选令 z=0 并照常评审。
-5. **逐候选评审**　工具单项或整组各评一次 N（证据增益）和 G（合法性及精确重复），答案只评 S（充分性）。每次只看一个候选，互不可见。每轴独立检查 JSON 与句子约束，失败最多尝试两次，失败轴记 null。评审并发上限 2。
+5. **评审**　v3-lanes、v3-fixed 对每项工具分别请求 N 和 G。v3-program-g 只对通过程序校验的工具逐项请求 N。v3-joint-n 一次向 N 提交所有工具，模型 G 仍逐项请求。每个工具组共用一份评价。四种方法对每个答案单独请求 S。每个评审项最多两次，失败记 null。评审并发上限 2。
 6. **初选、恢复、执行**　按下式排序。如果触发恢复，给原生模型本轮候选、评审与校验错误，T=0.5 只重提一次。合法 R 直接执行，不和旧候选比较、不重评、不递归。无有效 R 记失败。只执行最后选中的动作。下一轮仅在最近两组已选工具的实际反馈后临时附对应短评。恢复组占一个位置且无短评。
 7. **预算**　环境最多 20 个工具步，一次组调用消耗组内函数数目。记录的动作轮数按一次提交的一组调用或一次终答计 1。MaC 耗尽工具预算才以 FRESH 和初始用户消息另答，标记 forced。恢复终答计正常提交。网络或服务故障应从断点恢复，题级错误保留在分母。
 
@@ -54,20 +58,30 @@ z_i=\frac{1}{L_i}\sum_{\ell=1}^{L_i}\log p_\theta(t_{i,\ell}\mid P(x),t_{i,<\ell
 \pi_0(a_i\mid x)=\frac{\exp z_i}{\sum_j\exp z_j}.
 $$
 
-工具用 N、G，答案用 S，取值为 $-1,0,1$。$F_i$ 为可用轴的算术平均。全部缺失时该项对排序贡献为 0，日志仍保留 null。控制强度 $\beta=2$。
+v3-lanes 和 v3-fixed 的工具用 N、G，答案用 S，取值为 $-1,0,1$。$F_i$ 为可用轴的算术平均。全部缺失时该项对排序贡献为 0，日志仍保留 null。控制强度 $\beta=2$。
 
 $$
 \pi(a_i\mid x)=\frac{\pi_0(a_i\mid x)\exp(2F_i)}{\sum_j\pi_0(a_j\mid x)\exp(2F_j)},\qquad
 i^*=\arg\max_i(z_i+2F_i).
 $$
 
-代码直接取最大值，评审同分看基础分，总分再同分取先提出的一项。普通轮可以只有一个合法动作。恢复按代码顺序检查空池、全池所有适用轴都有效且均为 −1、纯终答池且每项至少一个 −1。当前答案只有 S，第三项已经被第二项覆盖。缺分不会满足全负。
+**消融 2** 对工具执行额外的程序校验。成功调用和明确的非瞬时失败均不能原样重复。唯一一次完全匹配发生在上一组且明确为瞬时故障时允许重试一次。任一子调用不合格即拒绝整组，拒绝原因提供给恢复请求。校验通过的工具得分为 $z_i+2N_i$。恢复工具也经过校验。模型不收到 G 请求。
+
+**消融 3** 把 N 的等级 $l_i\in\{0,1,2,3\}$ 映射为 $N_i=(2l_i-3)/3$，保留原模型 G。工具的排序分为
+
+$$
+d_i=z_i+3(0.75N_i+0.25G_i)=z_i+2.25N_i+0.75G_i.
+$$
+
+某轴失败时只计有效项，不重新分配缺失权重。四种方法的答案始终使用 $z_i+2S_i$。例如 N=−1 且 G=+1 时，原版对工具的修正量为 0，消融 3 为 −1.5。N=G=+1 时，修正量由 +2 提至 +3。权重为开发初值。
+
+代码直接取最大值，修正量相同看基础分，总分再同分取先提出的一项。普通轮可以只有一个合法动作。恢复按代码顺序检查空池、全池所有适用轴都有效且均为 −1、纯终答池且每项至少一个 −1。当前答案只有 S，第三项已经被第二项覆盖。缺分不会满足全负。
 
 ### 复核与配置
 
 - [控制器](image_mac/controller.py) · [完整提示词常量](image_mac/prompts.py) · [请求、随机种子和 logprob](image_mac/wire.py) · [运行入口及四组示例](image_mac/run.py) · [工具及图像历史](agent/mm_agent.py) · [题单与摘要](protocol/)
 - [原作者数据](https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval) 中 VStar、HR_Bench 跑完整 evaluation，Zoom_Bench、MME_RealWorld_Lite 默认固定抽取 100 题，`--full-split` 可改为全量。其余 6 个基准各 100 题。四组示例选自同一基准的 exploration，检查图片摘要与题干，保留单一匹配的正确选项。消融文档展示 HR-Bench 的四组独立提示示例。评测题面和权重保留在本地。
-- 解码 seed 与抽样 seed 分开。请求种子取 `SHA256(canonical([seed,...parts]))` 的前 4 字节大端无符号整数。题标识为 `bench:idx`，步号从 0 起。提案追加 `step,"proposal",i`（恢复 i=6），评审追加 `step,"normal",i,axis,attempt`，ReAct 追加 `step,"react"`，直接回答或兜底只追加 `"notool"` 或 `"fresh"`。T=0 首提用贪心，正温度请求按种子采样。
+- 解码 seed 与抽样 seed 分开。请求种子取 `SHA256(canonical([seed,...parts]))` 的前 4 字节大端无符号整数。题标识为 `bench:idx`，步号从 0 起。提案追加 `step,"proposal",i`（恢复 i=6），独立评审追加 `step,"normal",i,axis,attempt`，联合 N 追加 `step,"normal","joint_evidence",attempt`，ReAct 追加 `step,"react"`，直接回答或兜底只追加 `"notool"` 或 `"fresh"`。T=0 首提用贪心，正温度请求按种子采样。
 - 主回复及恢复上限 10,000 tokens，N/G/S 为 4,096，T=0.1。`enable_thinking=false`。请求预算实际为 `min(上限,65536−256−输入长度)`，可用空间小于 1,024 就报错。带工具的请求走 `tool_choice=auto`，`logit_bias={147926:-100,151478:-100,30543:-100}`。模型聊天模板由服务端渲染。
 
 
@@ -84,7 +98,7 @@ CUDA_VISIBLE_DEVICES=0 PORT=8000 bash scripts/serve_image_model.sh --chat-templa
     --long-prefill-token-threshold 2112 --gpu-memory-utilization 0.60
 ```
 
-两个 MaC 入口启动前会校验聊天模板。ReAct 和 No-tool 也能复用同一服务。每次调用 `python -m image_mac.run` 只运行指定的一个模式。更换模式时同步更换输出目录。
+四个 MaC 入口启动前会校验聊天模板。ReAct 和 No-tool 也能复用同一服务。每次调用 `python -m image_mac.run` 只运行指定的一个模式。更换模式时同步更换输出目录。
 
 VStar 与 HR_Bench 用原作者的目录。外部基准需要 PyArrow 和 Pillow，从下列版本下载 Parquet，保留子目录结构。脚本核对冻结题单与文件摘要。
 
@@ -130,11 +144,11 @@ CUDA_VISIBLE_DEVICES=7 python -m deployment.server
 
 ## 逐阶段提示词
 
-下方给出固定文本与输出约束。完整拼接示例见 [ReAct](docs/react/README.md)、[v3-lanes](docs/v3-lanes/README.md) 和 [v3-fixed](docs/ablations/v3-fixed/README.md)。J 表示按键排序的紧凑 JSON。
+下方给出固定文本与输出约束。完整拼接示例见 [ReAct](docs/react/README.md)、[v3-lanes](docs/v3-lanes/README.md) 和[三个消融](docs/ablations/README.md)。J 表示按键排序的紧凑 JSON。
 
 - No-tool 使用 FRESH 和 No-tool / user。两个 Planner 都将答题格式放在历史之后。ReAct 用纯文本工具定义和单 JSON 指令。MaC 通过原生 tools 接口传入相同工具定义。
 - MaC 每次提案先写当前步号，再写提案指令，补提时附本轮未执行的动作列表，末尾给出输出要求。受限请求不含终答格式，补提允许 NO_ALTERNATIVE。恢复只有一次，使用本轮的候选、评分和错误。
-- 计算基础分时，在相同历史后追加 ACTION、Registered functions 和完整函数定义，再接 BASE 和规范动作后缀。评审不接收补提方向、其他候选或基础分。
+- 计算基础分时，在相同历史后追加 ACTION、Registered functions 和完整函数定义，再接 BASE 和规范动作后缀。评审不接收补提方向或基础分。只有联合 N 能同时看到其他工具候选。
 
 **工具与历史的固定格式**
 
@@ -161,7 +175,9 @@ Traceback:
 {traceback_info}
 ```
 
-**评审与恢复包的完整动态模板**
+**逐项评审与恢复包的动态模板**
+
+消融 2 省略 G。消融 3 的 N 改用下方联合输入，G、S 沿用逐项模板。
 
 ```text
 N.system = N_VISUAL + "\n" + FORMAT
@@ -193,6 +209,10 @@ grade = {"evaluation":"{sentence}","score":{-1|0|1},"suggestion":"{sentence}"} |
 ```
 
 G 对组动作按历史同组有序调用整体比较。错误和警告字段按实际情况提供。N、S 按单次调用的执行状态筛选，同组中失败的调用不影响成功项。成功但未检测到对象的结果也保留。无返回图时省略该条记录的 attachments。短评只在历史组的最后一个工具消息和相应图片之后插入。
+
+**消融 3 的联合 N**
+
+system 为 JOINT_N。user 与单项 N 共用同一批历史附件和文字，candidates 仅列工具项，沿用池内 ID。纯终答池跳过此请求。返回等级按 ID 回填，不按数组顺序。漏评、重复 ID 或格式无效的项单独补评一次。只有选中工具的 level、映射后的 score、评价及建议与该工具的 G 短评一起出现在后续两组历史里。
 
 ### 固定原文与接口定义
 
@@ -953,6 +973,95 @@ Assigned family: Visual and textual comparison.
 Use get_image2images_similarity, get_image2texts_similarity, or get_text2images_similarity.
 
 Specify a comparison relevant to the question through the arguments.
+````
+
+</details>
+
+<details>
+<summary>JOINT_N</summary>
+
+````text
+Evaluate the expected evidence gain of the proposed tool actions for this image question.
+You receive the question, options, successful historical tool calls and their feedback, remaining action budget, and unexecuted tool candidates.
+Score each candidate independently against the same history. A tool group receives one level. Several candidates may deserve the same level. Never assume that another proposal will run.
+
+3 = Directly checks a decisive unresolved detail with a suitable input or a clearly better view.
+2 = Supplies a necessary intermediate observation that a later step can still use.
+1 = A relevant recheck with uncertain additional value.
+0 = Irrelevant, already resolved, purely decorative, or unusable within the remaining steps.
+
+A detector query, a supplied label and a similarity score do not establish what an unseen image says. Do not penalize a useful intermediate step for failing to solve the entire question.
+The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+
+Return one JSON object with a reviews array. Include each candidate_id exactly once, unchanged. Each item must contain candidate_id, level, evaluation and suggestion.
+Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.
+````
+
+</details>
+
+<details>
+<summary>JOINT_N_SCHEMA · 工具 ID 0 和 2</summary>
+
+````text
+{
+  "type": "json_schema",
+  "json_schema": {
+    "name": "joint_evidence",
+    "strict": true,
+    "schema": {
+      "type": "object",
+      "properties": {
+        "reviews": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "candidate_id": {
+                "type": "string",
+                "enum": [
+                  "0",
+                  "2"
+                ]
+              },
+              "level": {
+                "type": "integer",
+                "enum": [
+                  0,
+                  1,
+                  2,
+                  3
+                ]
+              },
+              "evaluation": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 140
+              },
+              "suggestion": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 140
+              }
+            },
+            "required": [
+              "candidate_id",
+              "level",
+              "evaluation",
+              "suggestion"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 2,
+          "maxItems": 2
+        }
+      },
+      "required": [
+        "reviews"
+      ],
+      "additionalProperties": false
+    }
+  }
+}
 ````
 
 </details>

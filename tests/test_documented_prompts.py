@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 import jinja2
-from image_mac import fixed, prompts, react_json
+from image_mac import fixed, joint_n, prompts, react_json
 from image_mac.run import OFFLINE, question
 from tool.base_tool import TOOL_REGISTRY
 
@@ -19,6 +19,9 @@ class PromptAppendix(unittest.TestCase):
         for key in ('ALTERNATIVES', 'ACTION', 'BASE',
                     'N_VISUAL', 'G_STATUS', 'S_VISUAL', 'FORMAT', 'REVIEW', 'FRESH'):
             self.assertEqual(blocks[key], getattr(prompts, key), key)
+        self.assertEqual(blocks['JOINT_N'], joint_n.RUBRIC)
+        self.assertEqual(json.loads(blocks['JOINT_N_SCHEMA · 工具 ID 0 和 2']), joint_n.response_format(['0','2']))
+        self.assertIn(joint_n.RUBRIC, (ROOT/'docs/ablations/v3-joint-n/README.md').read_text())
         self.assertEqual(blocks['ReAct / output'], react_json.OUTPUT)
         self.assertEqual(blocks['v3-fixed / free'], fixed.FREE)
         self.assertEqual(blocks['v3-fixed / restricted'], fixed.RESTRICTED)

@@ -14,7 +14,7 @@ from agent.mm_agent import MultimodalAgent
 from api.vision_utils import build_multimodal_message
 from runner.runner import make_options, evaluate_answer, extract_answer
 from runner.task_instructions import get_task_instruction
-from . import prompts, ordered, react_json
+from . import prompts, ordered, react_json, joint_n
 from .review_history import execution_status
 from .controller import ANSWER, MAC_MODES, Selector, feedback_history
 from .data import REVISION,SPLITS,rows,metadata,verified,EXTERNAL
@@ -174,8 +174,13 @@ async def run(args):
     if args.mode!='notool':
         protocol['profile'] += '/schema-last'
     if args.mode in MAC_MODES:
-        protocol.update(proposal='lanes' if args.mode=='v3-lanes' else 'fixed',
+        protocol.update(proposal='fixed' if args.mode=='v3-fixed' else 'lanes',
                         review='returned_images',decision='linear',split='evaluation')
+    if args.mode == 'v3-program-g':
+        protocol.update(g='program_filter',n='independent',decision='2N_or_2S')
+    elif args.mode == 'v3-joint-n':
+        protocol.update(g='independent',n='joint_four_levels',decision='weighted',
+                        weights=dict(N=joint_n.N_WEIGHT,G=joint_n.G_WEIGHT,S=2))
     if args.mode=='react':
         protocol['profile'] += '/single-json'
         protocol.update(parser='single_json',on_invalid='failed_step_feedback')

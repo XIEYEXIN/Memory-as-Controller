@@ -110,7 +110,9 @@
     "notool",
     "react",
     "v3-lanes",
-    "v3-fixed"
+    "v3-fixed",
+    "v3-program-g",
+    "v3-joint-n"
   ],
   "tools": "offline eleven; no external search or equation API",
   "evaluator": "self VLM",

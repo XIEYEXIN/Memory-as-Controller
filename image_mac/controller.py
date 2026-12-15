@@ -6,12 +6,12 @@ from statistics import mean
 
 import jsonschema
 
-from . import fixed, prompts as p
+from . import fixed, joint_n, program_g, prompts as p
 from .ordered import lane_request
 from .review_history import project
 from .wire import canonical,stable_seed
 
-MAC_MODES = ('v3-lanes', 'v3-fixed')
+MAC_MODES = ('v3-lanes', 'v3-fixed', 'v3-program-g', 'v3-joint-n')
 ANSWER='ReturnAnswer'
 def parse_action(text,schemas,letters):
     text=text.strip()
@@ -89,6 +89,15 @@ def value(row,axes=None):
     values=[g['score'] for k,g in row.items() if g is not None and (axes is None or k in axes)]
     return mean(values) if values else 0.
 
+def adjustment(version, row):
+    if version == 'v3-joint-n' and 'sufficiency' not in row:
+        # Do not transfer a failed N's weight to G, or vice versa.
+        return sum(weight * row[axis]['score'] for axis, weight in
+                   (('evidence',joint_n.N_WEIGHT), ('consistency',joint_n.G_WEIGHT))
+                   if row.get(axis) is not None)
+    return 2 * value(row)
+
+
 def trigger(calls,grades):
     if not calls:return 'no_legal_candidates'
     if all(all(g is not None and g['score']==-1 for g in row.values()) for row in grades):
@@ -103,6 +112,7 @@ class Selector:
         self.wire=wire
         if version not in MAC_MODES:
             raise ValueError(f'Unknown MaC version: {version}')
+        self.version = version
         self.fixed = version == 'v3-fixed'
         self.statuses=[]
         self.seed=seed
@@ -115,7 +125,14 @@ class Selector:
     async def grade(self,call,schemas,history,step,remaining,phase,index):
         view = history
         history = view.history
-        axes=['sufficiency'] if call['tool']==ANSWER else ['evidence','consistency']
+        if call['tool'] == ANSWER:
+            axes = ['sufficiency']
+        elif self.version == 'v3-program-g':
+            axes = ['evidence']
+        elif self.version == 'v3-joint-n':
+            axes = ['consistency']  # N is evaluated once for the tool pool.
+        else:
+            axes = ['evidence','consistency']
         async def review(axis):
             state=dict(question=self.question)
             if axis=='consistency':
@@ -150,9 +167,7 @@ class Selector:
                         if finish!='stop':raise ValueError(f'Incomplete review: {finish}')
                         row=json.loads(msg['content'])
                         jsonschema.validate(row,schema['json_schema']['schema'])
-                        for k,s in row.items():
-                            if k!='score' and (len(s)>140 or len(s.split())>18 or not s.endswith('.') or not re.search('[A-Za-z]',s) or re.search(r'\n|[!?。！？]|\.\s+\S',s)):
-                                raise ValueError('Review sentence contract')
+                        p.check_sentences(row)
                         return axis,row
                     except (ValueError,KeyError,TypeError,jsonschema.ValidationError) as exc:
                         self.wire.emit('invalid_review',axis=axis,phase=phase,index=index,attempt=attempt+1,error=str(exc)[:300])
@@ -199,11 +214,32 @@ class Selector:
             texts.append(text)
             if len(calls)==4:
                 break
-        async def grades_for(pool,phase):
-            return await asyncio.gather(*(self.grade(c,schemas,records,step,remaining,phase,i) for i,c in enumerate(pool)))
+        if self.version == 'v3-program-g':
+            # Keep sampling identical to lanes, then filter before logits and reviews.
+            accepted = []
+            accepted_texts = []
+            for slot,(action,text) in enumerate(zip(calls,texts)):
+                try:
+                    program_g.validate(action,records,schemas)
+                except ValueError as exc:
+                    errors.append(str(exc))
+                    self.wire.emit('program_g_rejected',phase='normal',slot=slot,call=action,error=str(exc))
+                    continue
+                accepted.append(action)
+                accepted_texts.append(text)
+            calls,texts = accepted,accepted_texts
+
         z=await self.wire.logits(context,calls) if len(calls)>1 else [0.]*len(calls)
-        grades=await grades_for(calls,'normal')
-        combined = [base + 2 * value(row) for base, row in zip(z, grades)]
+        reviews = [self.grade(c,schemas,records,step,remaining,'normal',i) for i,c in enumerate(calls)]
+        if self.version == 'v3-joint-n':
+            candidates = [(i,c) for i,c in enumerate(calls) if c['tool'] != ANSWER]
+            evidence,*grades = await asyncio.gather(
+                joint_n.review(self,candidates,records,step,remaining,'normal'), *reviews)
+            for i,row in evidence.items():
+                grades[i]['evidence'] = row
+        else:
+            grades = await asyncio.gather(*reviews)
+        combined = [base + adjustment(self.version,row) for base,row in zip(z,grades)]
         initial = max(range(len(combined)), key=combined.__getitem__) if calls else None
         win,review=(calls[initial],grades[initial]) if calls else (None,None)
         reason=trigger(calls,grades)
@@ -213,7 +249,11 @@ class Selector:
             try:
                 repair,text=await native(0.5,6,packet)
                 if repair is None:raise ValueError('Empty recovery action')
+                if self.version == 'v3-program-g':
+                    program_g.validate(repair,records,schemas)
             except (ValueError,TypeError,jsonschema.ValidationError) as exc:
+                if self.version == 'v3-program-g':
+                    self.wire.emit('invalid_recovery',error=str(exc)[:300])
                 raise ValueError('No valid recovery action') from exc
             self.wire.emit('recovery', calls=[repair], selected=0, rescored=False)
             self.selected_text=text
