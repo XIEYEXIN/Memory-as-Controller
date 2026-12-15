@@ -57,7 +57,7 @@ def request_deadline(setting):
     def decorate(method):
         @wraps(method)
         async def wrapped(self, *args, **kwargs):
-            if self.config.spatial_protocol != 'v3':
+            if self.config.spatial_protocol not in ('v3', 'v3-lanes'):
                 return await method(self, *args, **kwargs)
             seconds = getattr(self.config, setting)
             try:
@@ -604,7 +604,9 @@ class LLMClient:
         """
         params = role_params or self.config.main_params
         api_kwargs = self._build_api_kwargs(params)
-        if params.temperature <= 0:
+        greedy_anchor = (self.config.spatial_protocol == 'v3-lanes'
+                         and purpose == 'lanes_anchor' and params.temperature == 0)
+        if params.temperature <= 0 and not greedy_anchor:
             raise ValueError("Three-seed generation requires positive temperature")
         if seed is None:
             role = 'planning' if params is self.config.planning_params else purpose

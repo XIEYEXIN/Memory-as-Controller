@@ -128,6 +128,8 @@ async def plan_node(state: AgentState, config: RunnableConfig) -> Dict[str, Any]
     transition_text = (
         TRANSITION_PROMPT_REACT if executor_type == "react" else TRANSITION_PROMPT_CODE
     )
+    if agent_config.spatial_protocol == 'v3-lanes':
+        transition_text = 'Use this plan to guide your next action. Follow the response format at the end of this request.'
     transition_msg = HumanMessage(content=transition_text)
 
     # Extract checklist items from plan (only when reflection is enabled)

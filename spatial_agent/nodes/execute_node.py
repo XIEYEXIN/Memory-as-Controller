@@ -170,7 +170,7 @@ async def execute_node(state: AgentState, config: RunnableConfig) -> Dict[str, A
                 if line.startswith('__SPATIAL_QUERY_META__'):
                     tool_query_metadata = json.loads(line[len('__SPATIAL_QUERY_META__'):])
 
-    if agent_config.spatial_protocol == 'v3' and vlm_calls:
+    if agent_config.spatial_protocol in ('v3', 'v3-lanes') and vlm_calls:
         if metadata_result.error or not (result.error or tool_query_metadata):
             raise RuntimeError('Cannot verify kernel VLM completion: ' + str(metadata_result.error or 'missing query status'))
         if result.error and 'timed out' in result.error.lower():
