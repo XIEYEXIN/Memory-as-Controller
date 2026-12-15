@@ -113,8 +113,10 @@
     "v3-fixed",
     "v3-program-g",
     "v3-joint-n",
-    "v3-stop"
+    "v3-stop",
+    "bg-mac"
   ],
+  "vision": {"min_pixels": 4096, "max_pixels": 1048576, "patch_size": 16, "merge_size": 2, "transport": "png"},
   "tools": "offline eleven; no external search or equation API",
   "evaluator": "self VLM",
   "metric": "accuracy on fixed 100, paired wins/losses versus ReAct, mean action rounds and fresh fallback rate; unfinished items separately",

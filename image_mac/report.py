@@ -37,6 +37,11 @@ def summarize(directory):
     total = sum(row['score'] for row in rows.values())
     rounds = sum(row['action_rounds'] for row in rows.values())
     profile=manifest['profile']
+    vision=manifest.get('vision')
+    if vision:
+        profile+=f"/{vision['max_pixels']}px-{vision['transport']}"
+    else:
+        profile+='/legacy'
     if manifest['mode']=='react':
         profile += '/revised'
     return [manifest['model'], manifest['benchmark'], str(manifest['decode_seed']),

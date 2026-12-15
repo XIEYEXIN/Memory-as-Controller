@@ -17,6 +17,17 @@ from typing import Dict, Any, List, Tuple, Optional
 from PIL import Image
 from qwen_vl_utils import process_vision_info
 
+# Qwen3.5 image processor size fields are pixel AREAS. Keep these in sync with
+# scripts/serve_image_model.sh. Never shrink the tool's source file in place.
+MIN_IMAGE_PIXELS = 4096
+MAX_IMAGE_PIXELS = 1024 * 1024
+
+
+def image_protocol(model_name):
+    patch, _ = detect_qwen_version(model_name)
+    return dict(min_pixels=MIN_IMAGE_PIXELS, max_pixels=MAX_IMAGE_PIXELS,
+                patch_size=patch, merge_size=2, transport='png')
+
 
 def detect_qwen_version(model_name: str) -> Tuple[int, bool]:
     """Detect Qwen version from model name and return appropriate parameters.
@@ -104,7 +115,8 @@ def build_video_message(
 
 def build_image_message(
         user_prompt: List[Dict[str, Any]],
-        image_patch_size: int = 14
+        image_patch_size: int = 14,
+        *, on_image=None
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Process user prompt containing image inputs and convert to API format.
     
@@ -123,9 +135,8 @@ def build_image_message(
         if item["type"] == "image":
             image_params = {k: v for k, v in item.items() if k != "type"}
             
-            # Add default max_pixels if not specified
-            if 'max_pixels' not in image_params:
-                image_params['max_pixels'] = 28 * 28 * 128
+            image_params.setdefault('min_pixels', MIN_IMAGE_PIXELS)
+            image_params.setdefault('max_pixels', MAX_IMAGE_PIXELS)
             
             image_msg = [{
                 "content": [{
@@ -139,12 +150,17 @@ def build_image_message(
             if images:
                 for img in images:
                     buffer = BytesIO()
-                    img.save(buffer, format="JPEG")
+                    # Preserve the resized pixels, including fine text and overlays.
+                    img.save(buffer, format="PNG", compress_level=1)
+                    if on_image is not None:
+                        on_image('image_input', source='original' if item.get('initial') else 'tool',
+                                 width=img.width, height=img.height, pixels=img.width*img.height,
+                                 transport='png')
                     img_base64 = base64.b64encode(buffer.getvalue()).decode("utf-8")
                     
                     processed_content.append({
                         "type": "image_url",
-                        "image_url": {"url": f"data:image/jpeg;base64,{img_base64}"}
+                        "image_url": {"url": f"data:image/png;base64,{img_base64}"}
                     })
             
             param_keys = ['min_pixels', 'max_pixels', 'resized_height', 'resized_width']
@@ -161,7 +177,8 @@ def build_multimodal_message(
         user_prompt: List[Dict[str, Any]],
         image_patch_size: int = 14,
         return_video_metadata: bool = False,
-        model_name: Optional[str] = None
+        model_name: Optional[str] = None,
+        *, on_image=None
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Route multimodal message processing based on content type.
     
@@ -184,6 +201,6 @@ def build_multimodal_message(
     if "video" in content_types:
         return build_video_message(user_prompt, image_patch_size, return_video_metadata)
     elif "image" in content_types or "image_url" in content_types:
-        return build_image_message(user_prompt, image_patch_size)
+        return build_image_message(user_prompt, image_patch_size, on_image=on_image)
     else:
         return user_prompt, {}

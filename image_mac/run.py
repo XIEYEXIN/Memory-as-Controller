@@ -11,7 +11,7 @@ from pathlib import Path
 import tempfile
 
 from agent.mm_agent import MultimodalAgent
-from api.vision_utils import build_multimodal_message
+from api.vision_utils import build_multimodal_message, image_protocol
 from runner.runner import make_options, evaluate_answer, extract_answer
 from runner.task_instructions import get_task_instruction
 from . import prompts, ordered, react_json, joint_n, bg
@@ -74,9 +74,17 @@ class ImageAgent(MultimodalAgent):
         wire_history=feedback_history(history,self.selected) if self.mode!='react' else history
         messages=[dict(role='system',content=system_prompt)]
         mm_kwargs={}
+        if self.turn == 0:
+            self.image_turns = {}
         for msg in wire_history:
             if isinstance(msg['content'],list):
-                content,params=build_multimodal_message(msg['content'],model_name=self.model_name)
+                # Paths in the per-question tool history are immutable. Reuse the
+                # exact same encoded views for every subsequent Planner and review.
+                key = canonical(msg['content'])
+                if key not in self.image_turns:
+                    self.image_turns[key] = build_multimodal_message(
+                        msg['content'],model_name=self.model_name,on_image=self.wire.emit)
+                content,params=self.image_turns[key]
                 mm_kwargs.update(params)
                 messages.append(dict(role=msg['role'],content=content))
             else:messages.append(msg)
@@ -171,6 +179,7 @@ async def run(args):
         tools=tools,localization=os.getenv('MUSE_LOCALIZER','hf-sam3') if 'localize_objects' in tools else None,max_iterations=20,mode=args.mode,backend='vlm',examples_sha256=hashlib.sha256(qa.encode()).hexdigest(),
         parser='qwen3_coder_client' if args.client_parser else 'server',
         temperature=[0,1] if args.mode in MAC_MODES else 0.1,budget=10000,thinking=False)
+    protocol['vision']=image_protocol(args.model)
     if args.mode!='notool':
         protocol['profile'] += '/schema-last'
     if args.mode in MAC_MODES:
@@ -280,6 +289,7 @@ async def run(args):
                             answer=last['content']
                             forced=True
                         else:
+                            wire.mm_kwargs=agent.original_mm_kwargs
                             last,end=await wire.generation([dict(role='system',content=prompts.FRESH),agent.original],0.1,
                                 stable_seed(args.seed,agent.sample,'fresh'),10000,'fresh')
                             if end!='stop' or not last.get('content'):raise ValueError('Incomplete fresh answer')
@@ -290,6 +300,8 @@ async def run(args):
                     tmp=out/f'.sample-{sid}.tmp';tmp.write_text(json.dumps(record));tmp.replace(out/f'sample-{sid}.json')
                     print(f"{args.bench} {args.mode} {sid} committed",flush=True)
                 finally:
+                    agent.image_turns = {}
+                    agent.original = None
                     await wire.http.aclose()
         await agent.close()
     lock.close()

@@ -6,6 +6,20 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 python_bin="${MUSE_PYTHON:-python}"
 model=Qwen3.5-9B
+seed="${1:-42}"
+arms=(notool react v3-lanes v3-fixed v3-program-g v3-joint-n v3-stop bg-mac)
+if (( $# > 2 )) || ! [[ "$seed" =~ ^4[2-7]$ ]]; then
+    echo 'Usage: bash scripts/run_hr100.sh [42..47 [mode]]' >&2
+    exit 2
+fi
+if [[ -n "${2:-}" ]]; then
+    found=0
+    for arm in "${arms[@]}"; do
+        if [[ "$arm" == "$2" ]]; then found=1; break; fi
+    done
+    if (( !found )); then echo "Unknown HR-Bench mode: $2" >&2; exit 2; fi
+    arms=("$2")
+fi
 export MUSE_LOCALIZER=spatial-sam3.1
 extra=()
 if [[ -n "${CLIENT_PARSER:-}" ]]; then extra+=(--client-parser "$CLIENT_PARSER"); fi
@@ -25,8 +39,8 @@ for r in items:
         name='images/HR_Bench/images/'+image
         if not verified(root/name,files[name]):raise ValueError('Missing or damaged '+name)
 PY
-for arm in notool react v3-lanes v3-fixed v3-program-g v3-joint-n v3-stop; do
+for arm in "${arms[@]}"; do
     "$python_bin" -m image_mac.run --mode "$arm" --offline-tools --bench HR_Bench \
-        --model "$model" --url "$MODEL_URL" --seed 42 --data "$MUSE_DATA" \
-        --out "$MUSE_OUT/$model/HR_Bench/decode-seed-42/$arm" "${extra[@]}"
+        --model "$model" --url "$MODEL_URL" --seed "$seed" --data "$MUSE_DATA" \
+        --out "$MUSE_OUT/$model/HR_Bench/decode-seed-$seed/$arm" "${extra[@]}"
 done
