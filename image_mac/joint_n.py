@@ -61,7 +61,7 @@ def _read(text, schema):
     return good
 
 
-async def review(selector, tools, view, step, remaining, phase):
+async def review(selector, tools, view, step, remaining, phase, *, rubric=RUBRIC):
     pending = {str(i):action for i,action in tools}
     grades = {i:None for i,_ in tools}
     for attempt in range(2):
@@ -69,7 +69,7 @@ async def review(selector, tools, view, step, remaining, phase):
             break
         candidates = [dict(candidate_id=i,call=action) for i,action in pending.items()]
         state = dict(question=selector.question,remaining_action_rounds=remaining,candidates=candidates)
-        messages = [dict(role='system',content=RUBRIC),dict(role='user',content=view.evidence_content(state))]
+        messages = [dict(role='system',content=rubric),dict(role='user',content=view.evidence_content(state))]
         schema = response_format(pending)
         seed = stable_seed(selector.seed,selector.qid,step,phase,'joint_evidence',attempt)
         try:

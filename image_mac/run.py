@@ -14,7 +14,7 @@ from agent.mm_agent import MultimodalAgent
 from api.vision_utils import build_multimodal_message
 from runner.runner import make_options, evaluate_answer, extract_answer
 from runner.task_instructions import get_task_instruction
-from . import prompts, ordered, react_json, joint_n
+from . import prompts, ordered, react_json, joint_n, bg
 from .review_history import execution_status
 from .controller import ANSWER, MAC_MODES, Selector, feedback_history
 from .data import REVISION,SPLITS,rows,metadata,verified,EXTERNAL
@@ -160,7 +160,7 @@ async def run(args):
     if len(samples)!=SPLITS[args.bench]:raise ValueError('Unexpected split size')
     ids=[str(r['idx']) for r in samples]
     if len(ids)!=len(set(ids)):raise ValueError('Duplicate IDs in evaluation')
-    qa=examples(args.data,args.bench,samples) if args.mode in MAC_MODES and args.mode!='v3-stop' else ''
+    qa=examples(args.data,args.bench,samples) if args.mode in MAC_MODES and args.mode not in ('v3-stop','bg-mac') else ''
     tools = [] if args.mode == 'notool' else (LOCAL if args.local_tools else OFFLINE if args.offline_tools else TOOLS)
     if tools == TOOLS and not all(os.environ.get(k) for k in ('GOOGLE_SEARCH_API_KEY','WOLFRAM_ALPHA_API_KEYS')):
         raise ValueError('The 13-tool profile requires Serper and Wolfram Alpha keys')
@@ -176,7 +176,11 @@ async def run(args):
     if args.mode in MAC_MODES:
         protocol.update(proposal='fixed' if args.mode=='v3-fixed' else 'lanes',
                         review='returned_images',decision='linear',split='evaluation')
-    if args.mode == 'v3-stop':
+    if args.mode == 'bg-mac':
+        protocol.update(proposal='tool_only_lanes',g='program_filter',n='joint_visual',
+                        review='original_and_returned_images',s='answer_gap',review_examples=0,
+                        decision='belief_gate',gate=bg.PROFILE,extra_check='execute_valid_tool')
+    elif args.mode == 'v3-stop':
         protocol.update(s='answer_gap',decision='mixed_veto_or_terminal_base',max_extra_checks=1,
                         extra_check='single_json_both_positive',review_examples=0)
     elif args.mode == 'v3-program-g':

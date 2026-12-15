@@ -6,12 +6,12 @@ from statistics import mean
 
 import jsonschema
 
-from . import fixed, joint_n, program_g, stop, prompts as p
+from . import bg, fixed, joint_n, program_g, stop, prompts as p
 from .ordered import lane_request
 from .review_history import project
 from .wire import canonical,stable_seed
 
-MAC_MODES = ('v3-lanes', 'v3-fixed', 'v3-program-g', 'v3-joint-n', 'v3-stop')
+MAC_MODES = ('v3-lanes', 'v3-fixed', 'v3-program-g', 'v3-joint-n', 'v3-stop', 'bg-mac')
 ANSWER='ReturnAnswer'
 def parse_action(text,schemas,letters):
     text=text.strip()
@@ -186,14 +186,16 @@ class Selector:
         calls=[];errors=[]
         records=project(observations(history,with_ids=True),native_context,self.statuses)
         texts=[]
+        gated = self.version == "bg-mac"
         async def native(temp,idx,packet=None):
-            hint=lane_request(step,idx,calls,packet,fixed_directions=self.fixed)
+            hint=(bg.lane(step,idx,calls) if gated else
+                  lane_request(step,idx,calls,packet,fixed_directions=self.fixed))
             inp=[*native_context,dict(role='user',content=hint)]
             message,end=await self.wire.generation(inp,temp,stable_seed(self.seed,self.qid,step,'proposal',idx),10000,'native_planner',tools=tools)
             if end not in ('stop','tool_calls'):raise ValueError('Incomplete native proposal: '+end)
             return native_action(message,schemas,self.letters,remaining),message.get("content") or ""
 
-        for i in range(6):
+        for i in range(0 if gated and remaining < 2 else 6):
             family = fixed.FAMILIES.get(i) if self.fixed else None
             if family and fixed.covered(family, calls):
                 self.wire.emit('proposal_skipped',slot=i,reason='family_already_in_pool')
@@ -203,6 +205,12 @@ class Selector:
                 if candidate is None:
                     errors.append('No alternative for this approach')
                     continue
+                if gated:
+                    if candidate['tool']==ANSWER:
+                        raise ValueError('Only tools can enter the belief-gated pool')
+                    if bg.cost(candidate)>=remaining:
+                        raise ValueError('Reserve one step for submission')
+                    program_g.validate(candidate,records,schemas)
                 if family:
                     fixed.validate(family,candidate,text)
             except (ValueError,TypeError,jsonschema.ValidationError) as exc:
@@ -217,6 +225,9 @@ class Selector:
             texts.append(text)
             if len(calls)==4:
                 break
+        if gated:
+            return await bg.decide(self,native_context,context,schemas,records,step,remaining,
+                                   calls,texts,errors)
         if self.version == 'v3-program-g':
             # Keep sampling identical to lanes, then filter before logits and reviews.
             accepted = []

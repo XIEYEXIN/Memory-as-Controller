@@ -2,7 +2,11 @@
 
 [历史成绩](docs/evaluation/seeds.md) · [基准与数据](docs/evaluation/README.md) · [配对诊断](docs/diagnosis/README.md) · [轨迹复核](docs/diagnosis/cases.md) · [历史研究分析](docs/analysis/README.md)
 
-分支 `image/museagent` 使用 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具、图片编号和执行循环。七个入口共用 Qwen3.5-9B Instruct、题单和解码种子。历史结果来自旧协议，不用于表示本次消融的表现。
+分支 `image/museagent` 使用 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具、图片编号和执行循环。八个入口共用 Qwen3.5-9B Instruct、题单和解码种子。历史结果来自旧协议，不用于表示本次消融的表现。
+
+## 独立框架 · [Belief-Gated MaC 提示词审核稿](docs/belief-gated/README.md)
+
+`bg-mac` 沿用 v3-lanes 的逐次提案，池内仅保留工具。选项概率单独读取。N 与 S 可看到原图和成功返回的图片。第一轮优先保留直接核验和必要中间步骤。补查工具通过程序校验后直接执行，每题最多一次。当前只完成离线验证，未加入批量评测。下文 v3 决策及恢复公式仅适用于原有版本与消融。
 
 ## 三个对照与四个独立消融
 
@@ -26,7 +30,7 @@ system 使用 FRESH，user 包含原始图片、图片编号、问题、选项�
 
 ## MaC 的提案与决策
 
-五个 MaC 版本的首提 T=0，之后 T=1。每次只提一项，最多六次提案，四个不同合法候选即停。放弃当前方向不会终止整轮。未选候选不执行。
+五个 v3 版本的首提 T=0，之后 T=1。每次只提一项，最多六次提案，四个不同合法候选即停。放弃当前方向不会终止整轮。未选候选不执行。
 
 **v3-lanes** 的五次补提依次检查目标或缺失观察、换区域或测量、是否足以作答、独立核验、其他遗漏路径。
 
@@ -105,7 +109,7 @@ CUDA_VISIBLE_DEVICES=0 PORT=8000 bash scripts/serve_image_model.sh --chat-templa
     --long-prefill-token-threshold 2112 --gpu-memory-utilization 0.60
 ```
 
-五个 MaC 入口启动前会校验聊天模板。ReAct 和 No-tool 也能复用同一服务。每次调用 `python -m image_mac.run` 只运行指定的一个模式。更换模式时同步更换输出目录。
+六个 MaC 入口启动前会校验聊天模板。ReAct 和 No-tool 也能复用同一服务。每次调用 `python -m image_mac.run` 只运行指定的一个模式。更换模式时同步更换输出目录。
 
 VStar 与 HR_Bench 用原作者的目录。外部基准需要 PyArrow 和 Pillow，从下列版本下载 Parquet，保留子目录结构。脚本核对冻结题单与文件摘要。
 

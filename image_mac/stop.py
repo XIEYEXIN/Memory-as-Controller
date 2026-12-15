@@ -50,11 +50,11 @@ def tool_format(schemas):
     return _format('gap_tool',dict(anyOf=choices))
 
 
-async def review(selector,call,schemas,view,step,remaining,index):
+async def review(selector,call,schemas,view,step,remaining,index,*,rubric=RUBRIC):
     state = dict(question=selector.question,candidates=[dict(candidate_id=str(index),call=call)],
                  available_image_ids=view.available_image_ids,available_tools=list(schemas.values()),
                  remaining_action_rounds=remaining)
-    messages = [dict(role='system',content=RUBRIC),
+    messages = [dict(role='system',content=rubric),
                 dict(role='user',content=view.evidence_content(state))]
     schema = review_format(schemas)
     async with selector.limit:
@@ -86,7 +86,7 @@ def tool_messages(context,schemas,step,gap):
     return [dict(role='system',content=header+system['content'].strip()),*history,dict(role='user',content=tail)]
 
 
-async def extra_tool(selector,context,schemas,view,step,remaining,gap):
+async def propose_tool(selector,context,schemas,step,gap):
     seed = stable_seed(selector.seed,selector.qid,step,'gap_tool')
     messages = tool_messages(context,schemas,step,gap)
     schema = tool_format(schemas)
@@ -98,6 +98,13 @@ async def extra_tool(selector,context,schemas,view,step,remaining,gap):
         jsonschema.validate(action,schema['json_schema']['schema'])
     except (ValueError,KeyError,TypeError,jsonschema.ValidationError) as exc:
         selector.wire.emit('gap_tool',accepted=False,error=str(exc)[:300])
+        return None
+    return action
+
+
+async def extra_tool(selector,context,schemas,view,step,remaining,gap):
+    action = await propose_tool(selector,context,schemas,step,gap)
+    if action is None:
         return None
     grades = await selector.grade(action,schemas,view,step,remaining,'gap_tool',0)
     accepted = all(grades[k] is not None and grades[k]['score']==1 for k in ('evidence','consistency'))
