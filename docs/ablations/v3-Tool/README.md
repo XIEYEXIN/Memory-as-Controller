@@ -2,7 +2,7 @@
 
 原生提案 → 程序 G 过滤 → N 联合评工具、S 单独评答案 → 选择动作
 
-[本组变化 · 5. 工具和答案评审](#5-工具和答案评审)
+[程序 G](#程序-g)　[逐项评审](#5-工具和答案评审)　[决策计算](#6-决策与恢复)
 
 ## 1. Planner 完整输入
 
@@ -681,7 +681,7 @@ Answer: B
 NO_ALTERNATIVE
 ```
 
-**解析后的动作格式**
+**单工具、工具组和终答的格式示例**。三种写法仅展示解析结构，第 2 节提案顺序见第 5 节。
 
 ```json
 [
@@ -701,34 +701,125 @@ NO_ALTERNATIVE
 
 图像 ID 必须来自已有输入。工具参数按对应契约解析。组内不能混入终答，组大小不能超过剩余步数。按解析后的完整动作去重，工具组保留顺序。
 
-### 程序 G · 先过滤，再评分
+### 程序 G
 
-逐函数检查接口、数据类型、参数范围、框端点次序、可用图片、预算和历史完全重复。上一轮因瞬时故障失败的同一调用可重试一次。相似视野留给 N。组内任一函数非法即排除整组。错误保留给恢复请求。G 不调用模型。
+分别检查 #1 和 #2 的接口、数据类型、参数范围、框端点次序、可用图片、预算和历史完全重复。上一轮因瞬时故障失败的同一调用可重试一次。相似视野留给 N。组内任一函数非法即排除整组，错误保留给恢复请求。#0 是答案，跳过 G。这里没有模型提示词，也没有 G 数值分。
+
+**#1 · crop 的程序输入与输出**
 
 ```json
 {
   "input": {
-    "call": {"tool": "ocr", "args": {"image": "img_1"}},
-    "available_images": ["img_0", "img_1"],
+    "call": {
+      "args": {
+        "bbox_2d": [
+          0.15,
+          0.15,
+          0.65,
+          0.75
+        ],
+        "image": "img_0"
+      },
+      "tool": "crop"
+    },
+    "available_images": [
+      "img_0",
+      "img_1"
+    ],
     "remaining_action_rounds": 18,
     "history": [
       {
         "step": 1,
         "group": 1,
-        "call": {"tool": "ocr", "args": {"image": "img_0"}},
+        "call": {
+          "tool": "ocr",
+          "args": {
+            "image": "img_0"
+          }
+        },
         "observation": "Extracted text: ",
         "success": true
       },
       {
         "step": 2,
         "group": 2,
-        "call": {"tool": "crop", "args": {"image": "img_0", "bbox_2d": [0.2, 0.2, 0.6, 0.7]}},
+        "call": {
+          "tool": "crop",
+          "args": {
+            "bbox_2d": [
+              0.2,
+              0.2,
+              0.6,
+              0.7
+            ],
+            "image": "img_0"
+          }
+        },
         "observation": "Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]",
         "success": true
       }
     ]
   },
-  "output": {"valid": true, "errors": []}
+  "output": {
+    "valid": true,
+    "errors": []
+  }
+}
+```
+
+**#2 · ocr 的程序输入与输出**
+
+```json
+{
+  "input": {
+    "call": {
+      "args": {
+        "image": "img_1"
+      },
+      "tool": "ocr"
+    },
+    "available_images": [
+      "img_0",
+      "img_1"
+    ],
+    "remaining_action_rounds": 18,
+    "history": [
+      {
+        "step": 1,
+        "group": 1,
+        "call": {
+          "tool": "ocr",
+          "args": {
+            "image": "img_0"
+          }
+        },
+        "observation": "Extracted text: ",
+        "success": true
+      },
+      {
+        "step": 2,
+        "group": 2,
+        "call": {
+          "tool": "crop",
+          "args": {
+            "bbox_2d": [
+              0.2,
+              0.2,
+              0.6,
+              0.7
+            ],
+            "image": "img_0"
+          }
+        },
+        "observation": "Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]",
+        "success": true
+      }
+    ]
+  },
+  "output": {
+    "valid": true,
+    "errors": []
+  }
 }
 ```
 
@@ -839,90 +930,100 @@ Represent the next action as compact canonical JSON with sorted keys, using the 
 
 ## 5. 工具和答案评审
 
-文字评审 T=0.1。以下各轴使用第 3 步的历史。information 展示成功调用，history 保留全部调用及错误。step 从 1 开始，group 为组首步号。候选 ID 从 0 开始。
+**本轮候选池**沿用第 2 节的提案顺序，编号从 0 开始。以下用同一道演示题展示模拟输出和分数。
 
-### N · 全部合法工具合评
+```json
+[
+  {"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"0"},
+  {"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"},
+  {"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"2"}
+]
+```
 
-**system**
+程序 G 分别放行 #1、#2 → 一次 N 请求给两个工具各返回一个等级。#0 单独交给 S。共 **2 次模型评审**，不计重试。
+
+step 从 1 开始，group 记录组内首个工具的步号。N 评尚未执行的工具能否带来新证据，G 检查可执行性和历史完全重复，S 评已有证据能否支持指定答案。第 1、2 步是历史，编号与候选 ID 无关。第 1 步返回了非空的固定前缀，记录为 success=true，但没有识别出文字。
+
+每个输入框从 system 一直展开到 assistant 开始生成的位置。评审温度 T=0.1。N、S 读取成功调用的文字记录，G 读取全部调用和错误。它们看不到图片像素、Planner 的计划、基础分、其他评语或本轮未来的工具结果。输出 schema 由接口单独约束。
+
+### N → #1 和 #2　一次请求，按 ID 分别返回增益等级
 
 ```text
+<|im_start|>system
 Assess the expected evidence gain of each unexecuted tool action for this image question. A group is one action. Use the successful observations, execution statuses and measured view features. Identify the missing fact each action could resolve. Score each action independently, even when several actions deserve the same level.
 3 = Directly checks a decisive unresolved detail with a suitable input or a clearly better view.
 2 = Supplies a necessary intermediate observation that a later step can still use.
 1 = A relevant recheck with uncertain additional value.
 0 = Irrelevant, already resolved, purely decorative, or unusable within the remaining steps.
 A detector query, a supplied label and a similarity score do not establish what an unseen image says. Do not penalize a useful intermediate step for failing to solve the entire question.
-Return one JSON object with a reviews array. Include each candidate_id exactly once. Each item must contain candidate_id, level, evaluation and suggestion. Use one short English sentence per text field.
+Return one JSON object with a reviews array. Include each candidate_id exactly once. Each item must contain candidate_id, level, evaluation and suggestion. Use one short English sentence per text field.<|im_end|>
+<|im_start|>user
+{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1","features":{"coverage":null,"gain":1.0,"max_prior_iou":0.67,"previous_empty":false,"source":"original"}},{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"2","features":{"coverage":null,"gain":2.1,"max_prior_iou":null,"previous_empty":false,"source":"crop"}}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP\n\nThink step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line: \nAnswer: [single capital letter]\n\nDo not include any text after the answer.","remaining_action_rounds":18}<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
 ```
 
-**user**
+**assistant 输出示例**
 
 ```json
 {
-  "question": "Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP\n\nThink step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:\nAnswer: [single capital letter]\n\nDo not include any text after the answer.",
-  "information": [
-    {
-      "step": 1,
-      "group": 1,
-      "call": {"tool": "ocr", "args": {"image": "img_0"}},
-      "observation": "Extracted text: ",
-      "success": true
-    },
-    {
-      "step": 2,
-      "group": 2,
-      "call": {"tool": "crop", "args": {"bbox_2d": [0.2, 0.2, 0.6, 0.7], "image": "img_0"}},
-      "observation": "Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]",
-      "success": true
-    }
-  ],
-  "remaining_action_rounds": 18,
-  "candidates": [
+  "reviews": [
     {
       "candidate_id": "1",
-      "call": {"tool": "crop", "args": {"image": "img_0", "bbox_2d": [0.15, 0.15, 0.65, 0.75]}},
-      "features": {
-        "source": "original",
-        "gain": 1.0,
-        "coverage": null,
-        "previous_empty": false,
-        "max_prior_iou": 0.67
-      }
+      "level": 1,
+      "evaluation": "The wider crop adds context, but the record shows no clear need for more surrounding pixels.",
+      "suggestion": "Check whether the previous crop clipped any letters."
     },
     {
       "candidate_id": "2",
-      "call": {"tool": "ocr", "args": {"image": "img_1"}},
-      "features": {
-        "source": "crop",
-        "gain": 2.1,
-        "coverage": null,
-        "previous_empty": false,
-        "max_prior_iou": null
-      }
+      "level": 3,
+      "evaluation": "Reading the cropped panel could distinguish the options after OCR returned no text on the original.",
+      "suggestion": "Compare the extracted letters with the options."
     }
   ]
 }
 ```
 
-每个工具或工具组占一项，终答不入该数组。不可计算的特征记 null。
-
-**N 输出 schema**
+**联合 N 输出 schema**
 
 ```json
 {
   "type": "object",
-  "required": ["reviews"],
+  "required": [
+    "reviews"
+  ],
   "properties": {
     "reviews": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["candidate_id", "level", "evaluation", "suggestion"],
+        "required": [
+          "candidate_id",
+          "level",
+          "evaluation",
+          "suggestion"
+        ],
         "properties": {
-          "candidate_id": {"type": "string"},
-          "level": {"type": "integer", "enum": [0, 1, 2, 3]},
-          "evaluation": {"type": "string"},
-          "suggestion": {"type": "string"}
+          "candidate_id": {
+            "type": "string"
+          },
+          "level": {
+            "type": "integer",
+            "enum": [
+              0,
+              1,
+              2,
+              3
+            ]
+          },
+          "evaluation": {
+            "type": "string"
+          },
+          "suggestion": {
+            "type": "string"
+          }
         },
         "additionalProperties": false
       }
@@ -932,13 +1033,14 @@ Return one JSON object with a reviews array. Include each candidate_id exactly o
 }
 ```
 
-按候选 ID 保留合法 level。标点不影响分数，缺失、非法或 ID 冲突的项只重试一次。
+每个工具或工具组占一项，终答不进入这个数组。无法计算的特征记 null。按 candidate_id 匹配结果，顺序不影响归属。保留合法 level，标点不影响分数。缺失、非法或 ID 冲突的项只重试一次。
 
-### S · 每个终答候选单独评一次
+### S → #0　现有证据是否足以提交 B（EXIT）？
 
-**system · 含 HR-Bench 的四组独立示例**
+四组参考问答来自 HR-Bench 的其他图片。S 只给当前的 B 评分，其他选项作为题目的一部分可见。
 
 ```text
+<|im_start|>system
 Judge whether the available observations are sufficient to return the submitted answer to this question.
 +1: The available observations support the submitted answer.
 0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
@@ -972,36 +1074,26 @@ What direction are the chairs facing in the image?
 (C) The chairs are facing the window
 (D) The chairs are facing away from each other
 Correct answer: (A) The chairs are facing each other
-Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.
+Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
+<|im_start|>user
+{"candidates":[{"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP\n\nThink step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line: \nAnswer: [single capital letter]\n\nDo not include any text after the answer.","visual_access":"Planner sees original and returned images. Evaluator sees text and image references."}<|im_end|>
+<|im_start|>assistant
+<think>
+
+</think>
 ```
 
-**user**
+**assistant 输出示例**
 
 ```json
 {
-  "question": "Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP\n\nThink step-by-step to analyze the question. Provide your final answer in this EXACT format on a new line:\nAnswer: [single capital letter]\n\nDo not include any text after the answer.",
-  "visual_access": "Planner sees original and returned images. Evaluator sees text and image references.",
-  "information": [
-    {
-      "step": 1,
-      "group": 1,
-      "call": {"tool": "ocr", "args": {"image": "img_0"}},
-      "observation": "Extracted text: ",
-      "success": true
-    },
-    {
-      "step": 2,
-      "group": 2,
-      "call": {"tool": "crop", "args": {"bbox_2d": [0.2, 0.2, 0.6, 0.7], "image": "img_0"}},
-      "observation": "Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]",
-      "success": true
-    }
-  ],
-  "candidates": [{"candidate_id": "0", "call": {"tool": "ReturnAnswer", "args": {"answer": "B"}}}]
+  "score": 0,
+  "evaluation": "The crop may show EXIT, but the text record does not confirm the letters.",
+  "suggestion": "Read the lettering in the crop before submitting B."
 }
 ```
 
-### S 输出 schema
+**S 输出 schema**
 
 ```json
 {
@@ -1012,22 +1104,78 @@ Return exactly score, evaluation, and suggestion as JSON. Score this one candida
     "schema": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["score", "evaluation", "suggestion"],
+      "required": [
+        "score",
+        "evaluation",
+        "suggestion"
+      ],
       "properties": {
-        "score": {"type": "integer", "enum": [-1, 0, 1]},
-        "evaluation": {"type": "string", "minLength": 1, "maxLength": 140},
-        "suggestion": {"type": "string", "minLength": 1, "maxLength": 140}
+        "score": {
+          "type": "integer",
+          "enum": [
+            -1,
+            0,
+            1
+          ]
+        },
+        "evaluation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "suggestion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        }
       }
     }
   }
 }
 ```
 
-每轴独立重试一次，仍失败就记 null。每条评价和建议各为一个英文句子，最多 18 词、140 字符，以句点结尾。
+S 最多尝试两次，失败记 null。evaluation 和 suggestion 各用一个英文句子，最多 18 词、140 字符，以句点结尾。
 
 ## 6. 决策与恢复
 
-通过程序 G 的工具取 $F_i=2\,level_i/3-1$。终答取 $F_i=S_i$。所有适用分数都缺失时排序贡献为 0，记录仍为 null。选择 $z_i+2F_i$ 最大的一项，同分保留先提出的候选。
+### 同一轮怎样选出一个动作
+
+**① 基础分。** $P(x)$ 是第 4 节所有候选共用的图文前缀。$t_{i,1:L_i}$ 是候选 $i$ 规范 JSON 的 token 序列。工具、工具组和终答都只计算自身后缀的平均对数概率。单候选令 $z_i=0$。
+
+$$
+z_i=\frac{1}{L_i}\sum_{\ell=1}^{L_i}\log p_\theta(t_{i,\ell}\mid P(x),t_{i,<\ell}).
+$$
+
+**② 评估分。** G 只决定工具能否入池。N 的等级 $l_i=0,1,2,3$ 依次映射为 $-1,-1/3,1/3,1$。答案只用 S。
+
+$$
+F_i=\begin{cases}
+2l_i/3-1 & \text{tool or tool group},\\
+S_i & \text{answer}.
+\end{cases}
+$$
+
+某项所有适用评分都缺失时，排序暂取 $F_i=0$，原始记录保留 null。评价和建议文本不参与加分。
+
+**③ 全池比较。** 取 $\beta=2$，基础权重 $e^{z_i}$ 乘以评审倍率 $e^{2F_i}$。等价的归一化概率和实际初选规则为
+
+$$
+d_i=z_i+2F_i,\qquad
+\pi_i=\frac{\exp(d_i)}{\sum_{j=0}^{K-1}\exp(d_j)},\qquad
+i^\star=\arg\max_i d_i.
+$$
+
+程序直接比较 $d_i$，同分保留先入池项。下列 $z_i$ 为演算假设，评审值取自第 5 节的输出示例。
+
+- **#0 提交 B**　$S=0$，$d_0=-0.12+2(0)=-0.12$，对应 12.5%。
+- **#1 扩大裁剪**　$l_1=1$，$d_1=-0.32+2(-1/3)\approx -0.987$，对应 5.3%。
+- **#2 局部图 OCR**　$l_2=3$，$d_2=-0.24+2(1)=1.76$，对应 82.2%。
+
+仅看基础分会提交 B。加入评审后 #2 最高，本轮未触发恢复，只执行 `ocr(img_1)`。下一轮仅附 #2 的 N 评价与建议，程序 G 不生成短评。
+
+### 何时跳过初选，直接采用恢复动作
+
+全部工具被过滤且没有答案时按空池处理。纯答案池对每个答案分别评 S。只有全部 S 都为 −1 才恢复，单个答案同样适用。
 
 空池或全池每个适用评分都有效且为最低档时，恢复一次。工具最低档为 level 0，答案最低档为 −1。缺分不当作最低档。恢复温度 T=0.5。下面分别展示补提结束后，全负和空池两种情况下的恢复请求。
 
