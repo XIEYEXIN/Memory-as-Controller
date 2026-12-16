@@ -5,7 +5,7 @@ import hashlib
 import re
 from statistics import mean
 
-from . import lanes_prompts as prompts
+from . import lanes_prompts as prompts, fixed
 from .controller import ABSTAIN, parse_candidate, validate_config
 from .scoring import ContextBudgetError, ScoringProtocolError, score, softmax
 
@@ -123,6 +123,8 @@ async def choose(state, config, messages):
     env = config['configurable']
     cfg, client = env['agent_config'], env['llm_client']
     validate_config(cfg)
+    if cfg.mac_variant not in ('v3-lanes', 'v3-fixed'):
+        raise ValueError('Unsupported mac_variant: '+cfg.mac_variant)
     session, step = state['session_id'], state['step_count']
     context = reviewed_context(messages,state.get('mac_history',[]),state.get('selected_reviews',[]))
     pool, checks = [], []
@@ -131,20 +133,28 @@ async def choose(state, config, messages):
         if env.get('logger'):
             env['logger'].log_step(session,dict(event_type=kind, step_index=step, **data))
 
+    restricted = cfg.mac_variant == "v3-fixed"
+    propose = fixed.proposal if restricted else prompts.proposal
+
     async def draw(index, temp, purpose, repair=None):
-        hint = prompts.proposal(step,index,[p['call'] for p in pool],repair)
+        hint = propose(step,index,[p['call'] for p in pool],repair)
         return await client.generate([*context,dict(role='user',content=hint)],
             role_params=replace(cfg.main_params,temperature=temp),session_id=session,
             usage_session_id=session,seed=seed_for(cfg,session,step,'proposal',index),
             purpose=purpose,return_metadata=True)
 
     for i in range(cfg.mac_max_samples):
+        if restricted and fixed.covered(i,pool):
+            checks.append(dict(sample=i,status='family_already_covered'))
+            continue
         raw, _, meta = await draw(i,cfg.mac_temperature if i else 0,'lanes_proposal' if i else 'lanes_anchor')
         if i and (raw or '').strip()==ABSTAIN and meta.get('finish_reason')=='stop' and not meta.get('output_truncated'):
             checks.append(dict(sample=i,status='abstained'))
             continue
         try:
             call = parse(raw or '',meta,step,state['instruction'])
+            if restricted and i in fixed.FAMILIES and not fixed.matches(i,call['tool']):
+                raise ValueError(f"Attempt {i} does not allow {call['tool']}")
         except (ValueError,TypeError) as exc:
             checks.append(dict(sample=i,status='invalid',error=str(exc)[:300]))
             continue
@@ -157,7 +167,7 @@ async def choose(state, config, messages):
         if len(pool)==cfg.mac_candidate_count:
             break
     public = [dict(candidate_id=c['candidate_id'],call=c['call']) for c in pool]
-    emit('mac_candidates',sample_count=len(checks),checks=checks,candidates=public)
+    emit('mac_candidates',sample_count=sum(x["status"]!="family_already_covered" for x in checks),checks=checks,candidates=public)
     logits, details = [0.0]*len(pool), []
     if len(pool)>1:
         try:

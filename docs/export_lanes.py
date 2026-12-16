@@ -16,7 +16,7 @@ from spatial_agent.kernel_types.vlm_module import _LOCATE_VERIFY_PREAMBLE
 from spatial_agent.llm.frame_mapping import select_key_frame_indices,query_image_label
 from spatial_agent.llm.react_prompt import build_react_system_prompt
 from spatial_agent.llm.vision_prompt import get_locate_system_prompt,get_thinking_system_prompt
-from spatial_agent.mac import lanes,lanes_prompts as p
+from spatial_agent.mac import fixed, lanes,lanes_prompts as p
 from spatial_agent.mac.format import format_response
 from spatial_agent.mac.memory import observation
 from spatial_agent.mac.scoring import SCORING_PROMPT
@@ -82,7 +82,7 @@ async def export():
         initial=await module.init_node(state,config)
     plan=await plan_node(state,config)
     start=_state_messages_to_openai(initial['messages']+plan['messages'])
-    render('主 Agent · 第一轮首项',start+[user(p.proposal(0,0,[]))],'T=0。顺序与实际 API 的 messages 一致。')
+    render('主 Agent · 第一轮首项',start+[user(fixed.proposal(0,0,[]))],'T=0。顺序与实际 API 的 messages 一致。')
     show=dict(tool='show',args={'image':'InputImages[49]'})
     time=dict(tool='tools.Time.frame_to_seconds',args={'frame_index':490})
     ask=dict(tool='vlm.ask_with_thinking',args=dict(visual_input='InputImages[49]',question='<visual question>'))
@@ -109,10 +109,10 @@ async def export():
     assert sum(p.REVIEW in str(m) for m in context)==2
     state.update(step_count=2,mac_history=history,variable_registry={'result_1':{'type':'float'}})
     access=dict(key_frame_count=32,reference_image_count=0,**mappings)
-    render('主 Agent · 带最近两轮真实反馈的下一轮首项',context+[user(p.proposal(2,0,[]))],
+    render('主 Agent · 带最近两轮真实反馈的下一轮首项',context+[user(fixed.proposal(2,0,[]))],
            'T=0。此处用合成的两次已选动作展示消息位置，评分值和反馈仅为排版示例。')
     for attempt in range(1,6):
-        render(f'主 Agent · 补采 {attempt}',context+[user(p.proposal(2,attempt,[ask]))],
+        render(f'主 Agent · 补采 {attempt}',context+[user(fixed.proposal(2,attempt,[time if attempt==5 else ask]))],
                'T=1。此例此前仅有一个有效提案，其他尝试可因重复、格式错误或放弃而未入池。')
     for call,label in ((ask,'工具'),(answer,'终答')):
         render('基础分 · '+label,context+[user(SCORING_PROMPT),dict(role='assistant',
@@ -136,7 +136,7 @@ async def export():
                     validation=[dict(sample=0,status='invalid',error='<validation error>') if invalid
                                 else dict(sample=0,status='valid',candidate_id='c1')]+[
                                    dict(sample=i,status='abstained') for i in range(1,6)])
-        render('恢复重提 · '+('空池' if invalid else '全负分'),context+[user(p.proposal(2,6,[],packet))],
+        render('恢复重提 · '+('空池' if invalid else '全负分'),context+[user(fixed.proposal(2,6,[],packet))],
                'T=0.5。R 只做原接口校验，有效时直接使用。')
     for title,method,q in [('vlm.locate',get_locate_system_prompt,_LOCATE_VERIFY_PREAMBLE+'<question argument>'),
                             ('vlm.ask_with_thinking',get_thinking_system_prompt,'<question argument>')]:

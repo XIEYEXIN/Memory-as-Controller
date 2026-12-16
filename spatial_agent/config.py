@@ -170,6 +170,7 @@ class SpatialAgentConfig:
     mac_candidate_count: int = 4
     mac_max_samples: int = 6
     mac_temperature: float = 1.5
+    mac_variant: str = "v3-lanes"
     mac_beta: float = 2.0
     spatial_protocol: str = "v2"
     decode_seed: int = 42

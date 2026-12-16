@@ -5,7 +5,7 @@ import random
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VARIANTS = ('v3-lanes',)
+VARIANTS = ('v3-lanes', 'v3-fixed')
 MODES = ('notool', 'react', *VARIANTS)
 
 
@@ -33,6 +33,8 @@ def config(bench, mode, seed, ids):
                enable_planning=mode != 'notool')
     if mode == 'notool':
         cfg['tools_to_use'] = []
+    if mode in VARIANTS:
+        cfg["mac_variant"] = mode
     return cfg
 
 

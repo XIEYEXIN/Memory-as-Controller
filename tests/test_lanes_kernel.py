@@ -13,7 +13,8 @@ from test_lanes import fixture, raw, grade, SHOW, TIME, A, STOP, LENGTH
 @pytest.mark.skipif(os.environ.get('SPATIAL_TEST_KERNEL')!='1', reason='Opt-in real Jupyter process')
 @pytest.mark.parametrize('action',[SHOW,TIME,dict(tool='vlm.ask_with_thinking',
                                                 args=dict(visual_input='InputImages[0]',question='What is shown?'))])
-def test_kernel(action,monkeypatch,tmp_path):
+@pytest.mark.parametrize('variant',['v3-lanes','v3-fixed'])
+def test_kernel(action,monkeypatch,tmp_path,variant):
     from spatial_agent.workflow import SpatialAgentWorkflow
     from spatial_agent.tools import ToolsModule
     from spatial_agent.mac.storage import iter_events
@@ -42,6 +43,7 @@ def test_kernel(action,monkeypatch,tmp_path):
         cfg.llm_model='synthetic-no-api'
         cfg.tools_to_use=[]
         cfg.work_dir=str(tmp_path)
+        cfg.mac_variant=variant
         cfg.max_steps=4
         cfg.num_key_frames=1
         cfg.mac_candidate_count=1

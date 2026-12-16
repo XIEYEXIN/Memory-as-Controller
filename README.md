@@ -1,12 +1,12 @@
-# SpatialClaw · MaC v3-lanes
+# SpatialClaw · MaC v3-fixed
 
 基于修复版 StructuredToolCall ReAct。沿用一次开头规划、关键帧映射、原生工具及 Python 表达式、Jupyter、实际返回值和错误反馈。默认 30 个动作轮次。模型各角色均使用 Instruct，关闭 thinking。
 
 ## 每轮决策
 
-题目和选项、初始帧、开头计划、已执行动作及反馈 → 低温首项 → 按证据缺口补采 → 校验去重 → 动作基础分 → 逐候选评估 → 选一个动作 → 工具反馈或结束。
+题目和选项、初始帧、开头计划、已执行动作及反馈 → 低温首项 → 按固定方向补采 → 校验去重 → 动作基础分 → 逐候选评估 → 选一个动作 → 工具反馈或结束。
 
-- 首项 T=0。五个后续方向依次检查目标与遗漏、替代观测、是否足以作答、独立复核、尚未尝试的路径。每次 T=1，达到 4 个不同合法动作或总计尝试 6 次即停止。NO_ALTERNATIVE 只放弃当前方向。每次只提一个四段 Markdown 加 JSON 的原生动作。
+- 设 `mac_variant=v3-fixed`。首项 T=0，自由提出工具或答案。后续 T=1，依次限定定位与分割、视图检查、自由动作、重建与测量、视觉阅读与比较。只有自由动作和首项可直接提答案。若已有候选覆盖受限方向，则跳过该位置，保留后续种子编号。越界动作直接拒绝，允许 NO_ALTERNATIVE。最多 6 个位置，收齐 4 个不同动作即停。恢复 R 不限方向。
 - 同一图文前缀下对规范 JSON 的真实 token 求平均 logprob，得到 z。工具 F 取 N、G 可用分的均值，终答 F 取 S。选择 z + 2F 最大项，同分保留先入池者。单候选跳过基础分，仍评审。每轴独立请求一次，失败留 null，全缺时仅用基础分。
 - N、S 看所有成功调用及实际反馈与附件。G 看历史调用、系统诊断、可用变量类型和当前工具契约。各请求 T=0.1，评分、评价和建议共三个字段。仅最近两次已执行工具有机会在反馈后临时附短评。
 - 空池、所有候选的适用轴均为 −1 或全终答均为 −1 时，带本轮记录 T=0.5 重提一次。合法 R 直接执行或提交，不重评。无法解析的 R 消耗一轮并反馈。已选工具可重复执行。参数错误或工具显存不足消耗当前轮，错误原因传回下一轮，不自动重试。达到上限或无法继续执行时，ReAct 和 MaC 均使用独立 no-tool 的题目、帧和解码种子兜底一次。兜底失败登记未提交，断点恢复跳过该题。
@@ -14,12 +14,12 @@
 
 ## 配对评测
 
-本分支包含共用的 ReAct、独立 no-tool 和 v3-lanes。使用 `protocol/model.json` 中的 Qwen3.5-9B Instruct 设置，按需修改本地服务地址。将名为 `Omni3D-Bench` 和 `OSI-Bench` 的数据目录放在工作目录的 `data/` 下。先配置依赖和工具服务，见 [安装说明](docs/installation.md) 与 [运行说明](docs/running.md)。
+本分支包含共用的 ReAct、独立 no-tool、v3-lanes 和 v3-fixed。使用 `protocol/model.json` 中的 Qwen3.5-9B Instruct 设置，按需修改本地服务地址。将名为 `Omni3D-Bench` 和 `OSI-Bench` 的数据目录放在工作目录的 `data/` 下。先配置依赖和工具服务，见 [安装说明](docs/installation.md) 与 [运行说明](docs/running.md)。
 
 ```bash
 python protocol/prepare.py omni3d --out work_dir/configs
 python protocol/prepare.py osibench --out work_dir/configs
-python -m spatial_agent.entrypoints.run --model protocol/model.json --dataset work_dir/configs/osibench-v3-lanes-42.json --work_dir work_dir/osibench-v3-lanes-42 --resume
+python -m spatial_agent.entrypoints.run --model protocol/model.json --dataset work_dir/configs/osibench-v3-fixed-42.json --work_dir work_dir/osibench-v3-fixed-42 --resume
 ```
 
 每种方法使用相同的 100 题。OSI 复用已冻结的 ID，Omni3D 对排序后 ID 用独立的抽题种子 42 取样。解码种子分别为 42、43、44。每个配置使用独立结果目录。记录题单时只保留 ID 和输入哈希。用 `python protocol/render_prompts.py` 重新导出下列请求。
@@ -2275,9 +2275,9 @@ Action round 3 (kernel step 2).
 
 ## Alternative candidate
 
-Propose a different next action for the SAME state. Earlier proposals are unexecuted and create no variables or observations. Changing only wording, a display label or an answer is insufficient.
-
-Find an executable check that could correct a mistaken target or reveal a missing observation.
+Localization and segmentation. Locate or re-identify the target in a suitable frame, or segment it with SAM3.
+Allowed tool names or module prefixes: vlm.locate, tools.SAM3.
+Use only one tool from this family. Do not submit an answer. Earlier proposals have not run. If this family adds no useful evidence, decline this attempt.
 
 Unexecuted candidates for this turn:
 [{"args":{"question":"<visual question>","visual_input":"InputImages[49]"},"tool":"vlm.ask_with_thinking"}]
@@ -2299,7 +2299,7 @@ If proposing an action, you MUST use this exact markdown format with a single JS
 
 Rules:
 - Exactly ONE JSON object per response. Multiple calls in one step are rejected.
-- `tool` is a dotted name: `tools.<Module>.<method>`, `vlm.locate`, `vlm.ask_with_thinking`, `show`, or `ReturnAnswer`. There is NO `feedback.show` — the tool is just `show`.
+- `tool` is a dotted name: `tools.<Module>.<method>`, `vlm.locate`, `vlm.ask_with_thinking`, `show`. There is NO `feedback.show` — the tool is just `show`.
 - `args` is a JSON object mapping kwarg name → value. The value may be any JSON type:
   - A **JSON string** that parses as a restricted Python expression (variable ref, attribute, subscript, slice, tuple/list/dict of the same) is injected as that expression. Example: `"image": "InputImages[0]"` → `image=InputImages[0]`.
   - A **JSON string** of prose or any other natural-language text is treated as a Python string literal. Example: `"question": "What is this?"` → `question='What is this?'`. You do NOT need to double-escape quotes.
@@ -2309,8 +2309,7 @@ Rules:
 - A **single method call** per leaf is allowed when its receiver chain is rooted at a kernel-bound base (`result_<N>`, `InputImages`, `Metadata`, etc.). Example: `"position": "result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)"` → `position=result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)`. Nested calls inside method args are rejected.
 - NOT allowed in expressions: operators (`+`, `*`, etc.), comparisons, comprehensions, lambdas, nested/free calls on non-kernel names (`np.argmax(...)`, `print(...)`). If you need a computed value, compute it with a prior tool call and reference the `result_<step>` variable.
 
-Exception to the action format: if this approach adds no useful alternative, output only:
-NO_ALTERNATIVE
+If no useful alternative is available, output only NO_ALTERNATIVE.
 ````
 
 </details>
@@ -2880,9 +2879,9 @@ Action round 3 (kernel step 2).
 
 ## Alternative candidate
 
-Propose a different next action for the SAME state. Earlier proposals are unexecuted and create no variables or observations. Changing only wording, a display label or an answer is insufficient.
-
-Try a different frame, source region, measurement, or reading operation that would resolve a different uncertainty.
+Inspect a view. Show a relevant frame, existing result, or useful overlay or plot. Drawing alone adds no new observation.
+Allowed tool names or module prefixes: show, tools.Draw., tools.Graph.
+Use only one tool from this family. Do not submit an answer. Earlier proposals have not run. If this family adds no useful evidence, decline this attempt.
 
 Unexecuted candidates for this turn:
 [{"args":{"question":"<visual question>","visual_input":"InputImages[49]"},"tool":"vlm.ask_with_thinking"}]
@@ -2904,7 +2903,7 @@ If proposing an action, you MUST use this exact markdown format with a single JS
 
 Rules:
 - Exactly ONE JSON object per response. Multiple calls in one step are rejected.
-- `tool` is a dotted name: `tools.<Module>.<method>`, `vlm.locate`, `vlm.ask_with_thinking`, `show`, or `ReturnAnswer`. There is NO `feedback.show` — the tool is just `show`.
+- `tool` is a dotted name: `tools.<Module>.<method>`, `vlm.locate`, `vlm.ask_with_thinking`, `show`. There is NO `feedback.show` — the tool is just `show`.
 - `args` is a JSON object mapping kwarg name → value. The value may be any JSON type:
   - A **JSON string** that parses as a restricted Python expression (variable ref, attribute, subscript, slice, tuple/list/dict of the same) is injected as that expression. Example: `"image": "InputImages[0]"` → `image=InputImages[0]`.
   - A **JSON string** of prose or any other natural-language text is treated as a Python string literal. Example: `"question": "What is this?"` → `question='What is this?'`. You do NOT need to double-escape quotes.
@@ -2914,8 +2913,7 @@ Rules:
 - A **single method call** per leaf is allowed when its receiver chain is rooted at a kernel-bound base (`result_<N>`, `InputImages`, `Metadata`, etc.). Example: `"position": "result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)"` → `position=result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)`. Nested calls inside method args are rejected.
 - NOT allowed in expressions: operators (`+`, `*`, etc.), comparisons, comprehensions, lambdas, nested/free calls on non-kernel names (`np.argmax(...)`, `print(...)`). If you need a computed value, compute it with a prior tool call and reference the `result_<step>` variable.
 
-Exception to the action format: if this approach adds no useful alternative, output only:
-NO_ALTERNATIVE
+If no useful alternative is available, output only NO_ALTERNATIVE.
 ````
 
 </details>
@@ -3485,9 +3483,8 @@ Action round 3 (kernel step 2).
 
 ## Alternative candidate
 
-Propose a different next action for the SAME state. Earlier proposals are unexecuted and create no variables or observations. Changing only wording, a display label or an answer is insufficient.
-
-Consider whether the original frames or returned observations already support a final answer. Submit only a defensible answer. Otherwise seek another observation.
+Propose one different next action. Seek a missing observation, or submit a defensible answer if evidence suffices.
+Earlier proposals have not run. Do not use their anticipated results or variables.
 
 Unexecuted candidates for this turn:
 [{"args":{"question":"<visual question>","visual_input":"InputImages[49]"},"tool":"vlm.ask_with_thinking"}]
@@ -3519,8 +3516,7 @@ Rules:
 - A **single method call** per leaf is allowed when its receiver chain is rooted at a kernel-bound base (`result_<N>`, `InputImages`, `Metadata`, etc.). Example: `"position": "result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)"` → `position=result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)`. Nested calls inside method args are rejected.
 - NOT allowed in expressions: operators (`+`, `*`, etc.), comparisons, comprehensions, lambdas, nested/free calls on non-kernel names (`np.argmax(...)`, `print(...)`). If you need a computed value, compute it with a prior tool call and reference the `result_<step>` variable.
 
-Exception to the action format: if this approach adds no useful alternative, output only:
-NO_ALTERNATIVE
+If no useful alternative is available, output only NO_ALTERNATIVE.
 ````
 
 </details>
@@ -4090,9 +4086,9 @@ Action round 3 (kernel step 2).
 
 ## Alternative candidate
 
-Propose a different next action for the SAME state. Earlier proposals are unexecuted and create no variables or observations. Changing only wording, a display label or an answer is insufficient.
-
-Try an independent way to check the most consequential visual claim.
+Reconstruction and measurement. Establish geometry, measure a mask, or convert a time or frame reference using existing inputs.
+Allowed tool names or module prefixes: tools.Reconstruct., tools.Geometry., tools.Mask., tools.Time.
+Use only one tool from this family. Do not submit an answer. Earlier proposals have not run. If this family adds no useful evidence, decline this attempt.
 
 Unexecuted candidates for this turn:
 [{"args":{"question":"<visual question>","visual_input":"InputImages[49]"},"tool":"vlm.ask_with_thinking"}]
@@ -4114,7 +4110,7 @@ If proposing an action, you MUST use this exact markdown format with a single JS
 
 Rules:
 - Exactly ONE JSON object per response. Multiple calls in one step are rejected.
-- `tool` is a dotted name: `tools.<Module>.<method>`, `vlm.locate`, `vlm.ask_with_thinking`, `show`, or `ReturnAnswer`. There is NO `feedback.show` — the tool is just `show`.
+- `tool` is a dotted name: `tools.<Module>.<method>`, `vlm.locate`, `vlm.ask_with_thinking`, `show`. There is NO `feedback.show` — the tool is just `show`.
 - `args` is a JSON object mapping kwarg name → value. The value may be any JSON type:
   - A **JSON string** that parses as a restricted Python expression (variable ref, attribute, subscript, slice, tuple/list/dict of the same) is injected as that expression. Example: `"image": "InputImages[0]"` → `image=InputImages[0]`.
   - A **JSON string** of prose or any other natural-language text is treated as a Python string literal. Example: `"question": "What is this?"` → `question='What is this?'`. You do NOT need to double-escape quotes.
@@ -4124,8 +4120,7 @@ Rules:
 - A **single method call** per leaf is allowed when its receiver chain is rooted at a kernel-bound base (`result_<N>`, `InputImages`, `Metadata`, etc.). Example: `"position": "result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)"` → `position=result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)`. Nested calls inside method args are rejected.
 - NOT allowed in expressions: operators (`+`, `*`, etc.), comparisons, comprehensions, lambdas, nested/free calls on non-kernel names (`np.argmax(...)`, `print(...)`). If you need a computed value, compute it with a prior tool call and reference the `result_<step>` variable.
 
-Exception to the action format: if this approach adds no useful alternative, output only:
-NO_ALTERNATIVE
+If no useful alternative is available, output only NO_ALTERNATIVE.
 ````
 
 </details>
@@ -4695,12 +4690,12 @@ Action round 3 (kernel step 2).
 
 ## Alternative candidate
 
-Propose a different next action for the SAME state. Earlier proposals are unexecuted and create no variables or observations. Changing only wording, a display label or an answer is insufficient.
-
-Use the feedback to propose a useful route still absent from the pool.
+Visual reading and comparison. Ask the visual model to verify a specific unresolved detail across one or more actual views.
+Allowed tool names or module prefixes: vlm.ask_with_thinking
+Use only one tool from this family. Do not submit an answer. Earlier proposals have not run. If this family adds no useful evidence, decline this attempt.
 
 Unexecuted candidates for this turn:
-[{"args":{"question":"<visual question>","visual_input":"InputImages[49]"},"tool":"vlm.ask_with_thinking"}]
+[{"args":{"frame_index":490},"tool":"tools.Time.frame_to_seconds"}]
 
 ## Response Format (MANDATORY)
 
@@ -4719,7 +4714,7 @@ If proposing an action, you MUST use this exact markdown format with a single JS
 
 Rules:
 - Exactly ONE JSON object per response. Multiple calls in one step are rejected.
-- `tool` is a dotted name: `tools.<Module>.<method>`, `vlm.locate`, `vlm.ask_with_thinking`, `show`, or `ReturnAnswer`. There is NO `feedback.show` — the tool is just `show`.
+- `tool` is a dotted name: `tools.<Module>.<method>`, `vlm.locate`, `vlm.ask_with_thinking`, `show`. There is NO `feedback.show` — the tool is just `show`.
 - `args` is a JSON object mapping kwarg name → value. The value may be any JSON type:
   - A **JSON string** that parses as a restricted Python expression (variable ref, attribute, subscript, slice, tuple/list/dict of the same) is injected as that expression. Example: `"image": "InputImages[0]"` → `image=InputImages[0]`.
   - A **JSON string** of prose or any other natural-language text is treated as a Python string literal. Example: `"question": "What is this?"` → `question='What is this?'`. You do NOT need to double-escape quotes.
@@ -4729,8 +4724,7 @@ Rules:
 - A **single method call** per leaf is allowed when its receiver chain is rooted at a kernel-bound base (`result_<N>`, `InputImages`, `Metadata`, etc.). Example: `"position": "result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)"` → `position=result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)`. Nested calls inside method args are rejected.
 - NOT allowed in expressions: operators (`+`, `*`, etc.), comparisons, comprehensions, lambdas, nested/free calls on non-kernel names (`np.argmax(...)`, `print(...)`). If you need a computed value, compute it with a prior tool call and reference the `result_<step>` variable.
 
-Exception to the action format: if this approach adds no useful alternative, output only:
-NO_ALTERNATIVE
+If no useful alternative is available, output only NO_ALTERNATIVE.
 ````
 
 </details>
