@@ -137,5 +137,6 @@
   "mac_beta": 2.0,
   "mac_temperature": 1.0,
   "mac_candidate_count": 4,
-  "mac_max_samples": 6
+  "mac_max_samples": 6,
+  "mac_variant": "v3-fixed"
 }

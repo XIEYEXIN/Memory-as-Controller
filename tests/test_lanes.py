@@ -31,6 +31,7 @@ def fixture(draws, ratings=None):
     cfg=SpatialAgentConfig()
     cfg.update_from_dataset_json(str(ROOT/'protocol/dataset.json'))
     cfg.update_from_model_json(str(ROOT/'protocol/model.json'))
+    cfg.mac_variant="v3-lanes"  # fixed-family tests opt in separately
     set_config(cfg)
     calls, events=[], []
     async def generate(messages,**params):

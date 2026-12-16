@@ -33,6 +33,7 @@ def config(bench, mode, seed, ids):
                enable_planning=mode != 'notool')
     if mode == 'notool':
         cfg['tools_to_use'] = []
+    cfg.pop("mac_variant", None)
     if mode in VARIANTS:
         cfg["mac_variant"] = mode
     return cfg
