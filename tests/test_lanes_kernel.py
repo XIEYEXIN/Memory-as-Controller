@@ -65,7 +65,7 @@ def test_kernel(action,monkeypatch,tmp_path,variant):
             reviews=dict(requests)
             original = next(part for part in proposals[0][1]['content'] if part['type']=='image_url')
             assert reviews['consistency_evaluator'][-1]['content'][1:] == [original]
-            assert reviews['evidence_evaluator'][-1]['content'][1:] == []
+            assert reviews['evidence_evaluator'][-1]['content'][1:] == [original]
             answer=reviews['sufficiency_evaluator']
             assert 'PRIVATE_PLAN' not in str(answer)
             content=answer[-1]['content']
