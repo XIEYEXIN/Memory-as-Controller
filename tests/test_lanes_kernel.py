@@ -61,15 +61,20 @@ def test_kernel(action,monkeypatch,tmp_path):
             assert 'Response Format (MANDATORY)' in proposals[0][-1]['content']
             assert 'Pre-execution review' in proposals[1][-2]['content']
             reviews=dict(requests)
-            assert 'image_url' not in str(reviews['consistency_evaluator'])
+            original = next(part for part in proposals[0][1]['content'] if part['type']=='image_url')
+            assert reviews['consistency_evaluator'][-1]['content'][1:] == [original]
+            assert reviews['evidence_evaluator'][-1]['content'][1:] == []
             answer=reviews['sufficiency_evaluator']
             assert 'PRIVATE_PLAN' not in str(answer)
             content=answer[-1]['content']
+            assert content[1] == original
+            assert 'Correct answer:' not in str(answer)
+            assert 'original video frame 10' in content[0]['text']
             record=json.loads(content[0]['text'])['information'][0]
             assert record['call']==action
             if action==SHOW:
-                assert record['attachments']==[1] and len(content)==2
-                assert content[1]==proposals[1][-3]['content'][-1]
+                assert record['attachments']==[2] and len(content)==3
+                assert content[2]==proposals[1][-3]['content'][-1]
             elif action==TIME:
                 assert 'value=0.4' in record['feedback']
             else:
@@ -98,6 +103,10 @@ def test_once_per_step(mode,case,tmp_path,monkeypatch):
             stages.append(role)
             if role=='planning':return 'Inspect.',None,STOP
             if role.endswith('_evaluator'):return json.dumps(grade(1)),None,STOP
+            if role in ('native','lanes_anchor','lanes_recovery'):
+                from spatial_agent.llm.react_prompt import action_format
+                assert messages[-1]['content'].endswith(action_format())
+                assert str(messages).count("Response Format (MANDATORY)") == 1
             prompts.append(messages)
             if case=='transport':raise TimeoutError('inference unavailable')
             if case=='tool_oom':

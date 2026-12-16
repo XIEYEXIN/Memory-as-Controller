@@ -14,7 +14,7 @@ from spatial_agent.kernel_types.input_images import InputImages
 from spatial_agent.kernel_types.metadata import Metadata
 from spatial_agent.kernel_types.vlm_module import _LOCATE_VERIFY_PREAMBLE
 from spatial_agent.llm.frame_mapping import select_key_frame_indices,query_image_label
-from spatial_agent.llm.react_prompt import build_react_system_prompt
+from spatial_agent.llm.react_prompt import action_format, build_react_system_prompt
 from spatial_agent.llm.vision_prompt import get_locate_system_prompt,get_thinking_system_prompt
 from spatial_agent.mac import lanes,lanes_prompts as p
 from spatial_agent.mac.format import format_response
@@ -82,6 +82,8 @@ async def export():
         initial=await module.init_node(state,config)
     plan=await plan_node(state,config)
     start=_state_messages_to_openai(initial['messages']+plan['messages'])
+    render('ReAct · 第一轮',start+[user(action_format())],
+           '每轮仅在完整历史末尾附一次格式要求。正常工具动作和提交答案都使用一个 JSON 对象。')
     render('主 Agent · 第一轮首项',start+[user(p.proposal(0,0,[]))],'T=0。顺序与实际 API 的 messages 一致。')
     show=dict(tool='show',args={'image':'InputImages[49]'})
     time=dict(tool='tools.Time.frame_to_seconds',args={'frame_index':490})
@@ -105,6 +107,8 @@ async def export():
         context.extend([dict(role='assistant',content=format_response(dict(purpose='<purpose>',
                        reasoning='<brief justification>',next_goal='<next goal>',tool_call=call))),
                         user(feedback if i else [dict(type='text',text=feedback),IMAGE])])
+    render('ReAct · 带工具反馈的下一轮',context+[user(action_format())],
+           '沿用相同计划、关键帧和执行反馈，不插入候选或评价。')
     context=lanes.reviewed_context(context,history,reviews)
     assert sum(p.REVIEW in str(m) for m in context)==2
     state.update(step_count=2,mac_history=history,variable_registry={'result_1':{'type':'float'}})
@@ -121,13 +125,8 @@ async def export():
     for axis,title,call in [('evidence','N · 工具的预期证据增益',ask),
                             ('consistency','G · 工具可执行性及完全重复',ask),
                             ('sufficiency','S · 终答证据充分性',answer)]:
-        render(title,p.messages(axis,state,cfg,dict(candidate_id='c1',call=call),access),
+        render(title,p.messages(axis,state,cfg,dict(candidate_id='c1',call=call),access,p.initial_frames(start,access)),
                '每个请求只评一个候选。下方 response_format 是传给服务的结构约束。',p.SCHEMA)
-    for bench in ('cvbench','videomme'):
-        cfg.benchmark=bench
-        render('S · '+bench+' 问答示例版',p.messages('sufficiency',state,cfg,
-            dict(candidate_id='c1',call=answer),access),'沿用同一个简化输入展示该基准的完整评分文字。',p.SCHEMA)
-    cfg.benchmark='vsibench_unbiased'
     for reason in ('all_applicable_negative','no_legal_candidates'):
         invalid=reason=='no_legal_candidates'
         packet=dict(trigger=reason,candidates=[] if invalid else [dict(candidate_id='c1',call=answer)],

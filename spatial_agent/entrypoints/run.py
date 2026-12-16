@@ -61,17 +61,21 @@ async def worker(workflow, benchmark, sample, predictions, pred_file, semaphore,
 
             instruction = f"{sample.question}\n\n{benchmark.data_specific_prompt}"
 
+            option_labels = []
             if hasattr(sample, "choices") and sample.choices:
                 if isinstance(sample.choices, dict):
                     for letter, text in sample.choices.items():
+                        option_labels.append(letter)
                         instruction += f"\n{letter}. {text}"
                 elif isinstance(sample.choices, list):
                     for i, text in enumerate(sample.choices):
+                        option_labels.append(chr(65+i))
                         instruction += f"\n{chr(65+i)}. {text}"
 
             run_result = await workflow.arun(
                 instruction=instruction,
                 images=sample.images,
+                option_labels=option_labels or None,
                 answer=sample.answer,
                 session_id=str(sid),
                 frame_indices=getattr(sample, "frame_indices", None),

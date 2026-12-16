@@ -359,3 +359,12 @@ def response_format():
         "If you need a computed value, compute it with a prior tool call "
         "and reference the `result_<step>` variable."
     )
+
+
+def action_format():
+    """Shared final instruction for paired structured turns, never persisted."""
+    return response_format().replace("Your chain-of-thought", "Brief justification for this action") + (
+        '\n- For ReturnAnswer use only {"tool":"ReturnAnswer","args":{"answer":<value>}}. '
+        'For multiple choice, give one listed option letter. For an open question, '
+        'give the requested number or nonempty text.'
+    )

@@ -186,6 +186,7 @@ class SpatialAgentWorkflow:
         video_sources_per_video: Optional[List[str]] = None,
         ref_images: Optional[List] = None,
         defer_report: bool = False,
+        option_labels: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         """Run the agent on a single sample.
 
@@ -433,6 +434,7 @@ class SpatialAgentWorkflow:
             "configurable": {
                 "kernel_manager": km,
                 "termination_guard": guard,
+                "option_labels": option_labels,
                 "llm_client": self.llm_client,
                 "tools_module": tools_module,
                 "feedback_module": feedback_module,

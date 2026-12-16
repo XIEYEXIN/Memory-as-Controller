@@ -113,10 +113,10 @@ def test_views_and_history():
         req=p.messages(axis,s,cfg,dict(call=SHOW if axis=='evidence' else A,candidate_id='c1'),{})
         assert req[1]['content'][1:]==[IMG] and 'PRIVATE_VALUE' in str(req)
         assert 'FAIL_DIAG' not in str(req) and 'NEVER_SAVE' not in str(clean(req))
-        assert req[0]['content'].count('Correct answer:')==(4 if axis=='sufficiency' else 0)
+        assert req[0]['content'].count('Correct answer:')==0
     g=p.messages('consistency',s,cfg,dict(call=SHOW,candidate_id='c1'),{})[1]['content']
-    assert json.loads(g)['prior_identical_steps']==[0] and 'FAIL_DIAG' in g
-    assert all(x not in g for x in ('PRIVATE_VALUE','NEVER_SAVE','123.456'))
+    assert json.loads(g[0]['text'])['prior_identical_steps']==[0] and 'FAIL_DIAG' in str(g)
+    assert all(x not in str(g) for x in ('PRIVATE_VALUE','NEVER_SAVE','123.456'))
     msgs=[dict(role='assistant',content=raw(SHOW)),dict(role='user',content=[dict(type='text',text=feedback),IMG])]
     reviews=[dict(step=0,call=SHOW,grades={'evidence':grade(1)})]
     assert len(lanes.reviewed_context(msgs,hist,reviews))==3
