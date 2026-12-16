@@ -176,6 +176,8 @@ async def execute_node(state: AgentState, config: RunnableConfig) -> Dict[str, A
         for query in tool_query_metadata:
             if query.get("error") or query.get("error_type"):
                 result.error = result.error or "Kernel visual model request failed: " + str(query.get("error") or query["error_type"])
+            elif query.get("output_empty") or not str(query.get("answer") or "").strip():
+                result.error = result.error or "Kernel visual model returned empty output: " + str(query.get("finish_reason"))
     # 5. Collect VLM queries from the vlm + feedback modules
     vlm_queries = []
     if vlm_module and hasattr(vlm_module, "get_and_clear_queries"):

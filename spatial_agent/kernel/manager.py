@@ -69,6 +69,7 @@ class JupyterKernelManager:
         self._kc = None  # KernelClient
         self._init_code: str = ""
         self._injection_code: str = ""
+        self._injection_file = None
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -132,8 +133,11 @@ class JupyterKernelManager:
         """Store initialization code to re-inject after every kernel restart."""
         self._init_code = code
 
-    def set_injection_code(self, code: str) -> None:
+    def set_injection_code(self, code: str, injection_file=None) -> None:
         """Store object-injection code to re-inject after every kernel restart."""
+        if self._injection_file is not None:
+            self._injection_file.close()
+        self._injection_file = injection_file
         self._injection_code = code
 
     async def restart(self) -> None:
