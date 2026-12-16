@@ -155,37 +155,33 @@ class VLMModule:
         if not getattr(self._llm_client.config, 'compact_traces', False):
             self._save_query_images(query_id, query_type, images)
 
+        async def query():
+            return await self._llm_client.generate_vision_query(
+                images=images, question=question, system_prompt=system_prompt,
+                role_params=role_params, session_id=self._session_id,
+                usage_session_id=self._session_id, return_metadata=True,
+                image_labels=image_labels,
+            )
+
+        async def isolated_query():
+            # asyncio.run closes this loop. Discard its HTTP connections here,
+            # keeping the client object and its per-sample seed counters.
+            try:
+                return await query()
+            finally:
+                close = getattr(self._llm_client, "close", None)
+                if close is not None:
+                    await close()
+
         try:
-            loop = asyncio.get_event_loop()
-            if loop.is_running():
-                if self._executor is None:
-                    self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=2)
-                answer = self._executor.submit(
-                    asyncio.run,
-                    self._llm_client.generate_vision_query(
-                        images=images,
-                        question=question,
-                        system_prompt=system_prompt,
-                        role_params=role_params,
-                        session_id=self._session_id,
-                        usage_session_id=self._session_id,
-                        return_metadata=True,
-                        image_labels=image_labels,
-                    ),
-                ).result()
+            try:
+                asyncio.get_running_loop()
+            except RuntimeError:
+                answer = asyncio.run(isolated_query())
             else:
-                answer = loop.run_until_complete(
-                    self._llm_client.generate_vision_query(
-                        images=images,
-                        question=question,
-                        system_prompt=system_prompt,
-                        role_params=role_params,
-                        session_id=self._session_id,
-                        usage_session_id=self._session_id,
-                        return_metadata=True,
-                        image_labels=image_labels,
-                    )
-                )
+                if self._executor is None:
+                    self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+                answer = self._executor.submit(asyncio.run, isolated_query()).result()
             answer, output_meta = answer
         except Exception as exc:
             answer = f"[VLM Error] {exc}"

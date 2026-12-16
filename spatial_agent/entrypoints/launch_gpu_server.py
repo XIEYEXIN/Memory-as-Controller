@@ -283,7 +283,19 @@ def _create_app(models: Dict[str, Any], auth_token: str):
                 result = await asyncio.to_thread(method, **req.get("kwargs", {}))
             return _rpc_response(result)
         except Exception as exc:
-            return _rpc_response(exc, 500)
+            response = _rpc_response(exc, 500)
+            if "out of memory" not in str(exc).lower() and type(exc).__name__ != "OutOfMemoryError":
+                return response
+            # Drop traceback references before cache cleanup. Do not rerun the tool.
+            exc.__traceback__ = None
+        result = None
+        with contextlib.suppress(Exception):
+            import gc
+            import torch
+            gc.collect()
+            if torch.cuda.is_initialized():
+                torch.cuda.empty_cache()
+        return response
 
     return app
 
