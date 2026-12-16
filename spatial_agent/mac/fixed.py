@@ -27,13 +27,13 @@ def proposal(step, index, calls, repair=None):
     if not index or repair is not None:
         return p.proposal(step, index, calls, repair)
     hint = FREE
-    form = p.response_format().replace('Your chain-of-thought', 'Brief justification for this action')
+    form = p.action_format()
     if index in FAMILIES:
         allowed, direction = FAMILIES[index]
         hint = (direction+'\nAllowed tool names or module prefixes: '+', '.join(allowed)+
                 '\nUse only one tool from this family. Do not submit an answer. Earlier proposals have not run.'
                 ' If this family adds no useful evidence, decline this attempt.')
-        form = form.replace(', or `ReturnAnswer`', '')
+        form = form.split('\n- For ReturnAnswer')[0].replace(', or `ReturnAnswer`', '')
     return '\n\n'.join([f'Action round {step+1} (kernel step {step}).','## Alternative candidate',hint,
                         'Unexecuted candidates for this turn:\n'+p.canonical(calls),
                         form.replace('Every response MUST','If proposing an action, you MUST'),

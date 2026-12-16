@@ -19,26 +19,11 @@ def seed_for(cfg, session, step, *parts):
     return int.from_bytes(hashlib.sha256(key.encode()).digest()[:4], 'big')
 
 
-def parse(raw, meta, step, instruction):
+def parse(raw, meta, step, instruction, option_labels=None):
     if meta.get('output_truncated') or meta.get('finish_reason') != 'stop' or not raw.strip():
         raise ValueError('Incomplete proposal: '+str(meta.get('finish_reason')))
-    if len(re.findall(r'\*\*Tool[ _]Call\*\*', raw, re.I)) != 1:
-        raise ValueError('Exactly one Tool Call section is required')
-    body = re.split(r'\*\*Tool[ _]Call\*\*',raw,flags=re.I)[-1].lstrip(': \n\t')
-    if body.startswith('```') and (body.count('```')!=2 or not body.rstrip().endswith('```')):
-        raise ValueError('Use a single complete JSON block with no extra action')
-    call, _ = parse_candidate(raw, step)
-    call['tool'] = call['tool'].strip()
-    call['args'] = call.get('args') or {}
-    prompts.canonical(call)
-    if call['tool'] == 'ReturnAnswer':
-        args = call['args']
-        choices = re.findall(r'^([A-Z])\.\s+', instruction, re.M)
-        ans = args.get('answer')
-        if (set(args) != {'answer'} or type(ans) not in (int, float, str)
-                or not str(ans).strip() or (choices and ans not in choices)):
-            raise ValueError('ReturnAnswer needs one valid option letter or the requested free answer')
-    return call
+    from spatial_agent.llm.react_response_schema import validate_action
+    return validate_action(raw, step, instruction, option_labels)[0]
 
 
 def reviewed_context(messages, history, reviews):
@@ -93,11 +78,14 @@ async def evaluate(state, env, pool, emit):
               ('key_frame_list_indices','key_frame_indices','key_frame_video_idx')}
     access.update(key_frame_count=len(env.get('key_frames') or []),
                   reference_image_count=len(env.get('ref_images') or []))
+    # The same encoded key frames as the first user turn. Never take images
+    # from later feedback or inline reference images as initial frames.
+    initial = prompts.initial_frames(state.get('messages', []), access)
     limit = asyncio.Semaphore(2)
 
     async def grade(candidate, axis):
         cid = candidate['candidate_id']
-        request = prompts.messages(axis, state, cfg, candidate, access)
+        request = prompts.messages(axis, state, cfg, candidate, access, initial)
         async with limit:
             raw, _, meta = await client.generate(
                 request, role_params=cfg.evaluator_params, session_id=session,
@@ -152,7 +140,7 @@ async def choose(state, config, messages):
             checks.append(dict(sample=i,status='abstained'))
             continue
         try:
-            call = parse(raw or '',meta,step,state['instruction'])
+            call = parse(raw or '',meta,step,state['instruction'],env.get('option_labels'))
             if restricted and i in fixed.FAMILIES and not fixed.matches(i,call['tool']):
                 raise ValueError(f"Attempt {i} does not allow {call['tool']}")
         except (ValueError,TypeError) as exc:
@@ -192,7 +180,7 @@ async def choose(state, config, messages):
         packet = dict(trigger=reason,candidates=public,grades=grades,validation=checks)
         raw, _, meta = await draw(6,0.5,'lanes_recovery',packet)
         try:
-            repair = parse(raw or '',meta,step,state['instruction'])
+            repair = parse(raw or '',meta,step,state['instruction'],env.get('option_labels'))
         except (ValueError,TypeError) as exc:
             emit('mac_decision',**record,selected=None,recovery_error=str(exc)[:300])
             raise InvalidRecovery('No valid recovery action: '+str(exc)) from exc
