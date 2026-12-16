@@ -2,6 +2,14 @@
 
 研究多工具视觉问答中，每一轮该取什么证据、何时可以提交答案。各分支包含可执行源码、该版配置和逐阶段英文提示词。
 
+## SpatialClaw 当前配对实验
+
+[固定方向多采样与三组对照](https://github.com/XIEYEXIN/Memory-as-Controller/tree/spatial/v3-fixed) 可在同一版本中运行 Fresh no-tool、ReAct、MaC v3-lanes 和 MaC v3-fixed。两种 MaC 共享基础分、逐项 N/G/S 评审和单次恢复，差别仅在候选提出。分支 README 展示完整输入、输出格式和决定方式。
+
+[独立 v3-lanes 分支](https://github.com/XIEYEXIN/Memory-as-Controller/tree/spatial/v3-lanes) 保留按证据缺口逐次补采的方案。两个分支的 `protocol/prepare.py` 生成 Omni3D-Bench、OSI-Bench 的百题配置，解码种子为 42、43、44。请从同一分支运行一组配对实验，以便统一工具报错反馈、预算与兜底种子。
+
+## 版本沿革
+
 | SpatialClaw 版本 | 动作选择流程 |
 |---|---|
 | [上游 Structured ReAct](https://github.com/XIEYEXIN/Memory-as-Controller/tree/spatial/upstream-react) | 原版一次文本规划 → 单个结构化动作 → Jupyter 执行与反馈 → 下一轮或提交。 |
