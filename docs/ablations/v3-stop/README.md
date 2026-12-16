@@ -4,7 +4,7 @@
 
 与 [v3-lanes](../../v3-lanes/README.md) 独立对照。混合池逐项检查每个答案的证据缺口，纯答案池只检查基础分最高的答案。每题最多一次额外工具提案。
 
-原生工具与使用原则 → 原图、题目和选项 → 全部已执行历史，最近两组在真实反馈后附执行前评价 → 本次提案要求与输出格式 → 一个候选。
+原生工具与使用原则 → 原图、题目和选项 → 全部已执行历史，最近两次在真实反馈后附执行前评价 → 本次提案要求与输出格式 → 一个候选。
 
 以下是输出要求后置的版本。题目、图像、工具反馈、模型回复与分数用于演示。输入由控制器与 Qwen3.5 模板生成。图片以视觉占位符展示，固定工具定义在下方完整展开。本方案移除 S 的全部参考问答。
 
@@ -130,11 +130,11 @@ Propose one next action for this question.
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -144,7 +144,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -231,11 +231,11 @@ Propose one next action for this question.
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -245,7 +245,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -276,7 +276,7 @@ img_0
 
 ## 2. 五次补提
 
-每次 T=1，执行历史保持不变。最多共六次采样，凑齐四项不同合法候选立即停。每轮仅标明当前步号，不再按前八步设置取证偏好。工具组整体计一个候选，执行时每个函数各占一步。每个输入末尾都列出当时已提出的未执行动作。NO_ALTERNATIVE 只跳过当前方向。
+每次 T=1，执行历史保持不变。最多共六次采样，凑齐四项不同合法候选立即停。每轮仅标明当前步号，不再按前八步设置取证偏好。每个工具候选只能调用一次函数，执行后计一步。每个输入末尾都列出当时已提出的未执行动作。NO_ALTERNATIVE 只跳过当前方向。
 
 <details>
 <summary>补提 1 · 纠正目标或补观察 → 放弃</summary>
@@ -383,11 +383,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -397,7 +397,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -527,11 +527,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -541,7 +541,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -682,11 +682,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -696,7 +696,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -826,11 +826,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -840,7 +840,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -970,11 +970,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -984,7 +984,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -1011,11 +1011,11 @@ NO_ALTERNATIVE
 
 ## 3. 逐项评审
 
-混合池实际入池三项。#0 在局部图识字，#1 扩大原图裁剪，#2 提交 B。两项工具各由 N、G 单独评一次，答案只由新 S 检查一次，共五个请求。每个请求只包含一个候选。若有工具组，整组共用一个 ID 和一对分数。
+混合池实际入池三项。#0 在局部图识字，#1 扩大原图裁剪，#2 提交 B。两项工具各由 N、G 单独评一次，答案只由新 S 检查一次，共五个请求。每个请求只包含一个候选。每个候选最多调用一个函数。
 
-N、S 读取全部成功调用的参数、文字和实际返回图片。附件按执行顺序从 1 编号。本例附件 1 对应第 2 步返回的 img_1。原题图片不额外传入。第一次 OCR 成功执行但没有识别出文字，保留该空结果。
+N、S 读取全部成功调用的参数、文字和实际返回图片。原图在前，成功返回的图片在后，附件从 1 编号。本例附件 1 为 img_0，附件 2 为第 2 步返回的 img_1。原题图片与主 Agent 输入一致。第一次 OCR 成功执行但没有识别出文字，保留该空结果。
 
-G 读取全部已执行调用、成功或失败状态、错误、警告及可用图片编号。G 不接收 OCR 文字、计算值、图片或其他工具结果。step 是实际工具步号，group 是同组首步号。
+G 读取全部已执行调用、成功或失败状态、错误、警告及可用图片编号。G 接收原图，不接收 OCR 文字、计算值、返回图片或其他工具结果。step 是实际工具步号，group 记录所属动作的编号。
 
 新 S 单独检查一个答案，只决定是否有可操作的证据缺口，不输出选项或数值。输入另含可用工具契约、图像 ID 和剩余步数。三轴均不接收 Planner 说明、旧评语、其他候选或未来返回。
 
@@ -1028,11 +1028,12 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-<|vision_start|><|image_pad|><|vision_end|>
-{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|><|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[2],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"original_image_count":1,"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1058,12 +1059,14 @@ Check whether this action can execute under its MuSE tool contract and whether i
 -1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
 0: A necessary input cannot be verified from the record. Identify what is uncertain.
 +1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
-History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Use the originals only for input references and argument constraints. Tool result text and returned pixels are withheld. Their absence is not an execution failure.
 Tool contract:
 [{"description":"Extract text from an image. Returns empty if no text found.","name":"ocr","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image"],"type":"object"}}]
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"original_image_count":1,"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1089,11 +1092,12 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-<|vision_start|><|image_pad|><|vision_end|>
-{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|><|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[2],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"original_image_count":1,"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1119,12 +1123,14 @@ Check whether this action can execute under its MuSE tool contract and whether i
 -1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
 0: A necessary input cannot be verified from the record. Identify what is uncertain.
 +1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
-History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Use the originals only for input references and argument constraints. Tool result text and returned pixels are withheld. Their absence is not an execution failure.
 Tool contract:
 [{"description":"Crop a region from an image. Use localize_objects first if bbox is unknown.","name":"crop","parameters":{"properties":{"bbox_2d":{"description":"Bounding box as [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image","bbox_2d"],"type":"object"}}]
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"original_image_count":1,"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1147,15 +1153,16 @@ Return exactly score, evaluation, and suggestion as JSON. Score this one candida
 <|im_start|>system
 Decide whether to delay this proposed answer for one concrete tool check.
 Use the question, options, proposed answer, successful calls and their feedback, available image IDs, tool contracts and remaining steps.
-Inspect what the returned views actually show, including whether the relevant target is visible and legible.
+Inspect what the original and returned views actually show, including whether the relevant target is visible and legible.
 Request a check only if a specific unresolved visual fact could change the answer and one available tool can use the current inputs to test it before the budget runs out.
 Allow submission if the evidence suffices, no useful check is feasible, or the proposed check would merely repeat an observation. Missing text alone does not establish a visual gap. A partial view does not invalidate observations from other views.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Never recommend another answer or assume an unexecuted result. Return exactly one JSON object with check, evaluation, gap and tool.
 Give one concise English sentence in evaluation. For check=true, state one testable fact in gap as one concise English sentence and name one registered function in tool. For check=false, set gap and tool to null. Each sentence must end with a period and use at most 18 words and 140 characters.<|im_end|>
 <|im_start|>user
-<|vision_start|><|image_pad|><|vision_end|>
-{"available_image_ids":["img_0","img_1"],"available_tools":[{"description":"Extract text from an image. Returns empty if no text found.","name":"ocr","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image"],"type":"object"}},{"description":"Localize objects and return their bounding boxes. Use this to get bbox for other region-based tools. Note: Cannot detect text labels or annotation markers (e.g., 'A', 'B', 'point 1') drawn on images.","name":"localize_objects","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"objects":{"description":"A list of object names to localize. e.g. ['dog', 'cat', 'person'].","items":{"type":"string"},"type":"array"}},"required":["image","objects"],"type":"object"}},{"description":"Zoom in on a region by cropping and upscaling. Use localize_objects first if bbox is unknown.","name":"zoom_in","parameters":{"properties":{"bbox_2d":{"description":"Bounding box [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"zoom_factor":{"description":"Zoom factor (must be > 1)","exclusiveMinimum":1.0,"type":"number"}},"required":["image","bbox_2d","zoom_factor"],"type":"object"}},{"description":"Calculate mathematical expressions. Supports basic arithmetic (+, -, *, /), exponentiation (**), and parentheses.","name":"calculator","parameters":{"properties":{"expression":{"description":"The mathematical expression to calculate","type":"string"}},"required":["expression"],"type":"object"}},{"description":"Crop a region from an image. Use localize_objects first if bbox is unknown.","name":"crop","parameters":{"properties":{"bbox_2d":{"description":"Bounding box as [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image","bbox_2d"],"type":"object"}},{"description":"Draw bounding boxes and labels on an image. Each region is defined by normalized coordinates [x1, y1, x2, y2] where values are between 0 and 1. Use localize_objects first if bbox is unknown.","name":"visualize_regions","parameters":{"properties":{"color":{"description":"Color of the bounding boxes (default: 'yellow')","type":"string"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"regions":{"description":"List of regions to label, each with 'bbox_2d' and optional 'label'","items":{"properties":{"bbox_2d":{"description":"Normalized bounding box [x1, y1, x2, y2] where values are between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"label":{"description":"Optional label text for the region","type":"string"}},"required":["bbox_2d"],"type":"object"},"type":"array"},"width":{"description":"Width of the bounding box lines (default: 4)","type":"integer"}},"required":["image","regions"],"type":"object"}},{"description":"Estimate depth of a region. Smaller value = closer. Use localize_objects first if bbox is unknown.","name":"estimate_region_depth","parameters":{"properties":{"bbox_2d":{"description":"Bounding box [x1, y1, x2, y2] in normalized coordinates (0-1)","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"mode":{"default":"mean","description":"Mode to compute depth: mean (average), min (closest), or max (farthest)","enum":["mean","min","max"],"type":"string"}},"required":["image","bbox_2d"],"type":"object"}},{"description":"Estimate depth of an object by text description. Smaller value = closer.","name":"estimate_object_depth","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"mode":{"default":"mean","description":"Mode to compute depth: mean (average), min (closest), or max (farthest)","enum":["mean","min","max"],"type":"string"},"object":{"description":"A short description of the object to get the depth from","type":"string"}},"required":["image","object"],"type":"object"}},{"description":"Compute similarity between one image and multiple images (image \u2192 images).","name":"get_image2images_similarity","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"other_images":{"description":"The other images to compare to the reference image","items":{"type":"string"},"type":"array"}},"required":["image","other_images"],"type":"object"}},{"description":"Compute similarity between one image and multiple texts (image \u2192 texts).","name":"get_image2texts_similarity","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"texts":{"description":"A list of texts to compare to the reference image","items":{"type":"string"},"type":"array"}},"required":["image","texts"],"type":"object"}},{"description":"Compute similarity between one text and multiple images (text \u2192 images).","name":"get_text2images_similarity","parameters":{"properties":{"images":{"description":"A list of images to compare to the reference text","items":{"type":"string"},"type":"array"},"text":{"description":"The reference text","type":"string"}},"required":["text","images"],"type":"object"}}],"candidates":[{"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"2"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|><|vision_start|><|image_pad|><|vision_end|>
+{"available_image_ids":["img_0","img_1"],"available_tools":[{"description":"Extract text from an image. Returns empty if no text found.","name":"ocr","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image"],"type":"object"}},{"description":"Localize objects and return their bounding boxes. Use this to get bbox for other region-based tools. Note: Cannot detect text labels or annotation markers (e.g., 'A', 'B', 'point 1') drawn on images.","name":"localize_objects","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"objects":{"description":"A list of object names to localize. e.g. ['dog', 'cat', 'person'].","items":{"type":"string"},"type":"array"}},"required":["image","objects"],"type":"object"}},{"description":"Zoom in on a region by cropping and upscaling. Use localize_objects first if bbox is unknown.","name":"zoom_in","parameters":{"properties":{"bbox_2d":{"description":"Bounding box [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"zoom_factor":{"description":"Zoom factor (must be > 1)","exclusiveMinimum":1.0,"type":"number"}},"required":["image","bbox_2d","zoom_factor"],"type":"object"}},{"description":"Calculate mathematical expressions. Supports basic arithmetic (+, -, *, /), exponentiation (**), and parentheses.","name":"calculator","parameters":{"properties":{"expression":{"description":"The mathematical expression to calculate","type":"string"}},"required":["expression"],"type":"object"}},{"description":"Crop a region from an image. Use localize_objects first if bbox is unknown.","name":"crop","parameters":{"properties":{"bbox_2d":{"description":"Bounding box as [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image","bbox_2d"],"type":"object"}},{"description":"Draw bounding boxes and labels on an image. Each region is defined by normalized coordinates [x1, y1, x2, y2] where values are between 0 and 1. Use localize_objects first if bbox is unknown.","name":"visualize_regions","parameters":{"properties":{"color":{"description":"Color of the bounding boxes (default: 'yellow')","type":"string"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"regions":{"description":"List of regions to label, each with 'bbox_2d' and optional 'label'","items":{"properties":{"bbox_2d":{"description":"Normalized bounding box [x1, y1, x2, y2] where values are between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"label":{"description":"Optional label text for the region","type":"string"}},"required":["bbox_2d"],"type":"object"},"type":"array"},"width":{"description":"Width of the bounding box lines (default: 4)","type":"integer"}},"required":["image","regions"],"type":"object"}},{"description":"Estimate depth of a region. Smaller value = closer. Use localize_objects first if bbox is unknown.","name":"estimate_region_depth","parameters":{"properties":{"bbox_2d":{"description":"Bounding box [x1, y1, x2, y2] in normalized coordinates (0-1)","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"mode":{"default":"mean","description":"Mode to compute depth: mean (average), min (closest), or max (farthest)","enum":["mean","min","max"],"type":"string"}},"required":["image","bbox_2d"],"type":"object"}},{"description":"Estimate depth of an object by text description. Smaller value = closer.","name":"estimate_object_depth","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"mode":{"default":"mean","description":"Mode to compute depth: mean (average), min (closest), or max (farthest)","enum":["mean","min","max"],"type":"string"},"object":{"description":"A short description of the object to get the depth from","type":"string"}},"required":["image","object"],"type":"object"}},{"description":"Compute similarity between one image and multiple images (image \u2192 images).","name":"get_image2images_similarity","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"other_images":{"description":"The other images to compare to the reference image","items":{"type":"string"},"type":"array"}},"required":["image","other_images"],"type":"object"}},{"description":"Compute similarity between one image and multiple texts (image \u2192 texts).","name":"get_image2texts_similarity","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"texts":{"description":"A list of texts to compare to the reference image","items":{"type":"string"},"type":"array"}},"required":["image","texts"],"type":"object"}},{"description":"Compute similarity between one text and multiple images (text \u2192 images).","name":"get_text2images_similarity","parameters":{"properties":{"images":{"description":"A list of images to compare to the reference text","items":{"type":"string"},"type":"array"},"text":{"description":"The reference text","type":"string"}},"required":["text","images"],"type":"object"}}],"candidates":[{"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"2"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[2],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"original_image_count":1,"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1293,7 +1300,7 @@ T=0.1。每份请求只传一个答案。check=true 时必须同时给出具体 
 - #1 扩大裁剪的 N=0、G=1，示例得分为 −0.32 + 0 + 1 = **0.68**。
 - #2 提交 B 的基础分为 −0.12。新 S 要求补查，该项不参与本轮排序。若允许提交，按 −0.12 + 2 = **1.88** 参与排序。若复核失败，仅用 −0.12。
 
-工具得分为 z 加两倍有效 N/G 的平均值。两轴都缺失时只取 z。混合池中被否决的答案不参与排序，已允许的答案统一加 2，候选总分相同选先入池项。加 2 沿用原 S 满分的排序幅度，只表示允许提交。混合池不会额外生成补查工具。只执行 #0。保留已选工具前的原始说明和真实反馈，下一轮只临时附最近两组的评价。未选候选、方向提示、恢复包均不进入历史。
+工具得分为 z 加两倍有效 N/G 的平均值。两轴都缺失时只取 z。混合池中被否决的答案不参与排序，已允许的答案统一加 2，候选总分相同选先入池项。加 2 沿用原 S 满分的排序幅度，只表示允许提交。混合池不会额外生成补查工具。只执行 #0。保留已选工具前的原始说明和真实反馈，下一轮只临时附最近两次的评价。未选候选、方向提示、恢复包均不进入历史。
 
 <details>
 <summary>第 4 步完整请求 · 假设 OCR 返回 EXIT，第一步的短评已移出</summary>
@@ -1409,11 +1416,11 @@ Propose one next action for this question.
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -1423,7 +1430,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -1448,7 +1455,7 @@ Answer: B
 
 以下两个独立分支沿用第 3 步执行前的真实历史。空池、纯工具池全部双负、混合池所有答案均被否决且所有工具都双负时，T=0.5 自由重提一次。存在未被否决的答案或任一工具缺分时不触发全负恢复。纯答案池单独走第 6 节。缺失评分不等于 −1。
 
-恢复请求中的 candidates 与 grades 按位置配对，validation 保存解析失败、重复和放弃记录。只接受一次原生工具调用、工具组或答案，不接受放弃。合法 R 直接执行或提交，不重评，不与原候选比较。已选的重复调用照常执行，缺参由工具返回错误。无法解析的 R 占一轮并反馈。恢复工具组占最近两组中的一个位置，没有新增短评。预算耗尽仍单独走 fresh no-tool。
+恢复请求中的 candidates 与 grades 按位置配对，validation 保存解析失败、重复和放弃记录。只接受一次原生工具调用或一个答案，不接受放弃。合法 R 直接执行或提交，不重评，不与原候选比较。已选的重复调用照常执行，缺参由工具返回错误。无法解析的 R 占一轮并反馈。恢复动作占最近两次中的一个位置，没有新增短评。预算耗尽仍单独走 fresh no-tool。
 
 ### 全负池
 
@@ -1464,11 +1471,12 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-<|vision_start|><|image_pad|><|vision_end|>
-{"candidates":[{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|><|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[2],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"original_image_count":1,"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1497,12 +1505,14 @@ Check whether this action can execute under its MuSE tool contract and whether i
 -1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
 0: A necessary input cannot be verified from the record. Identify what is uncertain.
 +1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
-History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Use the originals only for input references and argument constraints. Tool result text and returned pixels are withheld. Their absence is not an execution failure.
 Tool contract:
 [{"description":"Crop a region from an image. Use localize_objects first if bbox is unknown.","name":"crop","parameters":{"properties":{"bbox_2d":{"description":"Bounding box as [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image","bbox_2d"],"type":"object"}}]
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"prior_identical_steps":[2],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"original_image_count":1,"prior_identical_steps":[2],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1622,11 +1632,11 @@ Give one valid next action. Address the reported issue if it applies. Do not ret
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -1636,7 +1646,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -1762,17 +1772,17 @@ Action round 3.
 
 The previous proposals were not executed. Review the validation errors and the evaluations and suggestions below. They may be mistaken. Each grade refers to the proposal at the same position. Use only the question, images and actual tool results as evidence.
 
-{"candidates":[],"grades":[],"trigger":"no_legal_candidates","validation":["Missing native Answer: option","Missing native Answer: option","Missing native Answer: option","Missing native Answer: option","Missing native Answer: option","Missing native Answer: option"]}
+{"candidates":[],"grades":[],"trigger":"no_legal_candidates","validation":["Expected one standalone Answer: option","Expected one standalone Answer: option","Expected one standalone Answer: option","Expected one standalone Answer: option","Expected one standalone Answer: option","Expected one standalone Answer: option"]}
 
 Give one valid next action. Address the reported issue if it applies. Do not return a list or NO_ALTERNATIVE.
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -1782,7 +1792,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -1913,11 +1923,11 @@ Propose one next action for this question.
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -1927,7 +1937,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -2053,11 +2063,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -2067,7 +2077,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -2197,11 +2207,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -2211,7 +2221,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -2341,11 +2351,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -2355,7 +2365,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -2485,11 +2495,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -2499,7 +2509,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -2629,11 +2639,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -2643,7 +2653,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -2676,15 +2686,16 @@ NO_ALTERNATIVE
 <|im_start|>system
 Decide whether to delay this proposed answer for one concrete tool check.
 Use the question, options, proposed answer, successful calls and their feedback, available image IDs, tool contracts and remaining steps.
-Inspect what the returned views actually show, including whether the relevant target is visible and legible.
+Inspect what the original and returned views actually show, including whether the relevant target is visible and legible.
 Request a check only if a specific unresolved visual fact could change the answer and one available tool can use the current inputs to test it before the budget runs out.
 Allow submission if the evidence suffices, no useful check is feasible, or the proposed check would merely repeat an observation. Missing text alone does not establish a visual gap. A partial view does not invalidate observations from other views.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Never recommend another answer or assume an unexecuted result. Return exactly one JSON object with check, evaluation, gap and tool.
 Give one concise English sentence in evaluation. For check=true, state one testable fact in gap as one concise English sentence and name one registered function in tool. For check=false, set gap and tool to null. Each sentence must end with a period and use at most 18 words and 140 characters.<|im_end|>
 <|im_start|>user
-<|vision_start|><|image_pad|><|vision_end|>
-{"available_image_ids":["img_0","img_1"],"available_tools":[{"description":"Extract text from an image. Returns empty if no text found.","name":"ocr","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image"],"type":"object"}},{"description":"Localize objects and return their bounding boxes. Use this to get bbox for other region-based tools. Note: Cannot detect text labels or annotation markers (e.g., 'A', 'B', 'point 1') drawn on images.","name":"localize_objects","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"objects":{"description":"A list of object names to localize. e.g. ['dog', 'cat', 'person'].","items":{"type":"string"},"type":"array"}},"required":["image","objects"],"type":"object"}},{"description":"Zoom in on a region by cropping and upscaling. Use localize_objects first if bbox is unknown.","name":"zoom_in","parameters":{"properties":{"bbox_2d":{"description":"Bounding box [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"zoom_factor":{"description":"Zoom factor (must be > 1)","exclusiveMinimum":1.0,"type":"number"}},"required":["image","bbox_2d","zoom_factor"],"type":"object"}},{"description":"Calculate mathematical expressions. Supports basic arithmetic (+, -, *, /), exponentiation (**), and parentheses.","name":"calculator","parameters":{"properties":{"expression":{"description":"The mathematical expression to calculate","type":"string"}},"required":["expression"],"type":"object"}},{"description":"Crop a region from an image. Use localize_objects first if bbox is unknown.","name":"crop","parameters":{"properties":{"bbox_2d":{"description":"Bounding box as [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image","bbox_2d"],"type":"object"}},{"description":"Draw bounding boxes and labels on an image. Each region is defined by normalized coordinates [x1, y1, x2, y2] where values are between 0 and 1. Use localize_objects first if bbox is unknown.","name":"visualize_regions","parameters":{"properties":{"color":{"description":"Color of the bounding boxes (default: 'yellow')","type":"string"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"regions":{"description":"List of regions to label, each with 'bbox_2d' and optional 'label'","items":{"properties":{"bbox_2d":{"description":"Normalized bounding box [x1, y1, x2, y2] where values are between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"label":{"description":"Optional label text for the region","type":"string"}},"required":["bbox_2d"],"type":"object"},"type":"array"},"width":{"description":"Width of the bounding box lines (default: 4)","type":"integer"}},"required":["image","regions"],"type":"object"}},{"description":"Estimate depth of a region. Smaller value = closer. Use localize_objects first if bbox is unknown.","name":"estimate_region_depth","parameters":{"properties":{"bbox_2d":{"description":"Bounding box [x1, y1, x2, y2] in normalized coordinates (0-1)","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"mode":{"default":"mean","description":"Mode to compute depth: mean (average), min (closest), or max (farthest)","enum":["mean","min","max"],"type":"string"}},"required":["image","bbox_2d"],"type":"object"}},{"description":"Estimate depth of an object by text description. Smaller value = closer.","name":"estimate_object_depth","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"mode":{"default":"mean","description":"Mode to compute depth: mean (average), min (closest), or max (farthest)","enum":["mean","min","max"],"type":"string"},"object":{"description":"A short description of the object to get the depth from","type":"string"}},"required":["image","object"],"type":"object"}},{"description":"Compute similarity between one image and multiple images (image \u2192 images).","name":"get_image2images_similarity","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"other_images":{"description":"The other images to compare to the reference image","items":{"type":"string"},"type":"array"}},"required":["image","other_images"],"type":"object"}},{"description":"Compute similarity between one image and multiple texts (image \u2192 texts).","name":"get_image2texts_similarity","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"texts":{"description":"A list of texts to compare to the reference image","items":{"type":"string"},"type":"array"}},"required":["image","texts"],"type":"object"}},{"description":"Compute similarity between one text and multiple images (text \u2192 images).","name":"get_text2images_similarity","parameters":{"properties":{"images":{"description":"A list of images to compare to the reference text","items":{"type":"string"},"type":"array"},"text":{"description":"The reference text","type":"string"}},"required":["text","images"],"type":"object"}}],"candidates":[{"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"1"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|><|vision_start|><|image_pad|><|vision_end|>
+{"available_image_ids":["img_0","img_1"],"available_tools":[{"description":"Extract text from an image. Returns empty if no text found.","name":"ocr","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image"],"type":"object"}},{"description":"Localize objects and return their bounding boxes. Use this to get bbox for other region-based tools. Note: Cannot detect text labels or annotation markers (e.g., 'A', 'B', 'point 1') drawn on images.","name":"localize_objects","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"objects":{"description":"A list of object names to localize. e.g. ['dog', 'cat', 'person'].","items":{"type":"string"},"type":"array"}},"required":["image","objects"],"type":"object"}},{"description":"Zoom in on a region by cropping and upscaling. Use localize_objects first if bbox is unknown.","name":"zoom_in","parameters":{"properties":{"bbox_2d":{"description":"Bounding box [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"zoom_factor":{"description":"Zoom factor (must be > 1)","exclusiveMinimum":1.0,"type":"number"}},"required":["image","bbox_2d","zoom_factor"],"type":"object"}},{"description":"Calculate mathematical expressions. Supports basic arithmetic (+, -, *, /), exponentiation (**), and parentheses.","name":"calculator","parameters":{"properties":{"expression":{"description":"The mathematical expression to calculate","type":"string"}},"required":["expression"],"type":"object"}},{"description":"Crop a region from an image. Use localize_objects first if bbox is unknown.","name":"crop","parameters":{"properties":{"bbox_2d":{"description":"Bounding box as [left, top, right, bottom], values between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image","bbox_2d"],"type":"object"}},{"description":"Draw bounding boxes and labels on an image. Each region is defined by normalized coordinates [x1, y1, x2, y2] where values are between 0 and 1. Use localize_objects first if bbox is unknown.","name":"visualize_regions","parameters":{"properties":{"color":{"description":"Color of the bounding boxes (default: 'yellow')","type":"string"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"regions":{"description":"List of regions to label, each with 'bbox_2d' and optional 'label'","items":{"properties":{"bbox_2d":{"description":"Normalized bounding box [x1, y1, x2, y2] where values are between 0 and 1","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"label":{"description":"Optional label text for the region","type":"string"}},"required":["bbox_2d"],"type":"object"},"type":"array"},"width":{"description":"Width of the bounding box lines (default: 4)","type":"integer"}},"required":["image","regions"],"type":"object"}},{"description":"Estimate depth of a region. Smaller value = closer. Use localize_objects first if bbox is unknown.","name":"estimate_region_depth","parameters":{"properties":{"bbox_2d":{"description":"Bounding box [x1, y1, x2, y2] in normalized coordinates (0-1)","items":{"type":"number"},"maxItems":4,"minItems":4,"type":"array"},"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"mode":{"default":"mean","description":"Mode to compute depth: mean (average), min (closest), or max (farthest)","enum":["mean","min","max"],"type":"string"}},"required":["image","bbox_2d"],"type":"object"}},{"description":"Estimate depth of an object by text description. Smaller value = closer.","name":"estimate_object_depth","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"mode":{"default":"mean","description":"Mode to compute depth: mean (average), min (closest), or max (farthest)","enum":["mean","min","max"],"type":"string"},"object":{"description":"A short description of the object to get the depth from","type":"string"}},"required":["image","object"],"type":"object"}},{"description":"Compute similarity between one image and multiple images (image \u2192 images).","name":"get_image2images_similarity","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"other_images":{"description":"The other images to compare to the reference image","items":{"type":"string"},"type":"array"}},"required":["image","other_images"],"type":"object"}},{"description":"Compute similarity between one image and multiple texts (image \u2192 texts).","name":"get_image2texts_similarity","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"},"texts":{"description":"A list of texts to compare to the reference image","items":{"type":"string"},"type":"array"}},"required":["image","texts"],"type":"object"}},{"description":"Compute similarity between one text and multiple images (text \u2192 images).","name":"get_text2images_similarity","parameters":{"properties":{"images":{"description":"A list of images to compare to the reference text","items":{"type":"string"},"type":"array"},"text":{"description":"The reference text","type":"string"}},"required":["text","images"],"type":"object"}}],"candidates":[{"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"1"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[2],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"original_image_count":1,"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -2715,7 +2726,7 @@ Give one concise English sentence in evaluation. For check=true, state one testa
 
 ## 7. 强制补查
 
-仅当纯答案池复核得到 check=true，才向 Planner 发出以下请求。原始图文、真实调用和最近两组短评保持不变。只传核验意见、缺口与建议工具，暂定选项不写入新指令。T=0.5，使用独立种子。工具契约放在 system，末尾给单工具 JSON 格式，接口按当前工具注册表约束，排除答案、工具组和放弃。单项不重算基础分。
+仅当纯答案池复核得到 check=true，才向 Planner 发出以下请求。原始图文、真实调用和最近两次短评保持不变。只传核验意见、缺口与建议工具，暂定选项不写入新指令。T=0.5，使用独立种子。工具契约放在 system，末尾给单工具 JSON 格式，接口按当前工具注册表约束，排除答案、工具组和放弃。单项不重算基础分。
 
 ```text
 <|im_start|>system
@@ -3315,11 +3326,12 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-<|vision_start|><|image_pad|><|vision_end|>
-{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|><|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[2],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"original_image_count":1,"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -3348,12 +3360,14 @@ Check whether this action can execute under its MuSE tool contract and whether i
 -1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
 0: A necessary input cannot be verified from the record. Identify what is uncertain.
 +1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
-History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Use the originals only for input references and argument constraints. Tool result text and returned pixels are withheld. Their absence is not an execution failure.
 Tool contract:
 [{"description":"Extract text from an image. Returns empty if no text found.","name":"ocr","parameters":{"properties":{"image":{"description":"Image ID (e.g., 'img_0')","type":"string"}},"required":["image"],"type":"object"}}]
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|>
+{"available_image_ids":["img_0","img_1"],"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"history":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"step":1,"success":true},{"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"step":2,"success":true}],"original_image_count":1,"prior_identical_steps":[],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","system_feedback":[]}<|im_end|>
 <|im_start|>assistant
 <think>
 

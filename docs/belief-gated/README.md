@@ -8,7 +8,7 @@
 
 ## 1. 工具提案
 
-T=0 首提，随后五个方向各 T=1。普通候选只能是工具、工具组或放弃。放弃一个方向仍继续下一个，四个不同的合法候选即停。程序 G 在每次入池前检查接口、图像引用、坐标和重复。上组首次遇到明确瞬时故障时允许 Planner 再次主动提出该项。保留最后一个预算位置用于提交，工具组按实际调用数占用步数。
+T=0 首提，随后五个方向各 T=1。普通候选只能是一次工具调用或放弃。放弃一个方向仍继续下一个，四个不同的合法候选即停。程序 G 在每次入池前检查接口、图像引用、坐标和重复。上组首次遇到明确瞬时故障时允许 Planner 再次主动提出该项。保留最后一个预算位置用于提交，每次工具调用占用一步。
 
 <details>
 <summary>固定工具定义 · 11 项</summary>
@@ -91,11 +91,11 @@ Propose the most useful tool action for this image question. Focus on a visual f
 
 ## Response format
 
-Think step-by-step to analyze the question. Propose one tool candidate, not a list of alternatives. A group of calls counts as one candidate. Do not submit an answer.
+Think step-by-step to analyze the question. Propose exactly one tool call. Do not submit an answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -105,7 +105,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Decline this approach
 If no useful tool check is available for this approach, output only:
@@ -120,7 +120,7 @@ NO_ALTERNATIVE<|im_end|>
 
 ### 有历史时的首提
 
-原图 OCR 成功执行却没有读到文字，第二步裁剪返回 img_1。最近两组执行前短评在对应反馈之后临时展示，未选提案不会进入下一轮。
+原图 OCR 成功执行却没有读到文字，第二步裁剪返回 img_1。最近两次执行前短评在对应反馈之后临时展示，未选提案不会进入下一轮。
 
 ```text
 <|im_start|>system
@@ -219,11 +219,11 @@ Propose the most useful tool action for this image question. Focus on a visual f
 
 ## Response format
 
-Think step-by-step to analyze the question. Propose one tool candidate, not a list of alternatives. A group of calls counts as one candidate. Do not submit an answer.
+Think step-by-step to analyze the question. Propose exactly one tool call. Do not submit an answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -233,7 +233,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Decline this approach
 If no useful tool check is available for this approach, output only:
@@ -363,11 +363,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Propose one tool candidate, not a list of alternatives. A group of calls counts as one candidate. Do not submit an answer.
+Think step-by-step to analyze the question. Propose exactly one tool call. Do not submit an answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -377,7 +377,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Decline this approach
 If no useful tool check is available for this approach, output only:
@@ -501,11 +501,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Propose one tool candidate, not a list of alternatives. A group of calls counts as one candidate. Do not submit an answer.
+Think step-by-step to analyze the question. Propose exactly one tool call. Do not submit an answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -515,7 +515,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Decline this approach
 If no useful tool check is available for this approach, output only:
@@ -650,11 +650,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Propose one tool candidate, not a list of alternatives. A group of calls counts as one candidate. Do not submit an answer.
+Think step-by-step to analyze the question. Propose exactly one tool call. Do not submit an answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -664,7 +664,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Decline this approach
 If no useful tool check is available for this approach, output only:
@@ -788,11 +788,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Propose one tool candidate, not a list of alternatives. A group of calls counts as one candidate. Do not submit an answer.
+Think step-by-step to analyze the question. Propose exactly one tool call. Do not submit an answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -802,7 +802,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Decline this approach
 If no useful tool check is available for this approach, output only:
@@ -926,11 +926,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Propose one tool candidate, not a list of alternatives. A group of calls counts as one candidate. Do not submit an answer.
+Think step-by-step to analyze the question. Propose exactly one tool call. Do not submit an answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -940,7 +940,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Decline this approach
 If no useful tool check is available for this approach, output only:
@@ -1057,9 +1057,10 @@ Answer:
 <|im_start|>system
 Evaluate the expected new evidence from each proposed tool action for the image question.
 Compare the current views and observations with what this particular input and operation can reveal. Identify one unresolved fact and explain how the proposed action could help. Relevance alone is insufficient.
-The first original_image_count attachments are the original question images, starting with img_0. The information array contains every successful historical call and its actual feedback. Its attachment indices are one-based across all images in this request. Inspect the referenced images together with their source calls. An empty detection does not establish absence. A caller-supplied label or box is not independent evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 
-Score each unexecuted candidate against the same history. Treat a group as one action. Do not assume another candidate runs. Ties are allowed. Apply the first matching rule.
+Score each unexecuted candidate against the same history. Do not assume another candidate runs. Ties are allowed. Apply the first matching rule.
 0 = The check is unrelated, already resolved, purely decorative, or unusable before submission. Repeating the same observation without a new source or method adds nothing.
 3 = The action can directly verify an unresolved fact that could change the answer. The target and input are suitable, such as reading still unclear text in a well-framed crop.
 2 = The action supplies a necessary intermediate observation for a specific feasible next check. For example, locating a hard-to-find target enables a later detail crop. The action need not solve the whole question.
@@ -1295,7 +1296,8 @@ Use the question, options, proposed answer, successful calls and their feedback,
 Inspect what the original and returned views actually show, including whether the relevant target is visible and legible.
 Request a check only if a specific unresolved visual fact could change the answer and one available tool can use the current inputs to test it before the budget runs out.
 Allow submission if the evidence suffices, no useful check is feasible, or the proposed check would merely repeat an observation. Missing text alone does not establish a visual gap. A partial view does not invalidate observations from other views.
-The first original_image_count attachments are the original question images, starting with img_0. The information array contains every successful historical call and its actual feedback. Its attachment indices are one-based across all images in this request. Inspect the referenced images together with their source calls. An empty detection does not establish absence. A caller-supplied label or box is not independent evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Never recommend another answer or assume an unexecuted result. Return exactly one JSON object with check, evaluation, gap and tool.
 Give one concise English sentence in evaluation. For check=true, state one testable fact in gap as one concise English sentence and name one registered function in tool. For check=false, set gap and tool to null. Each sentence must end with a period and use at most 18 words and 140 characters.<|im_end|>
 <|im_start|>user

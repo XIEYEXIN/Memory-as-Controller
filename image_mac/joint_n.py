@@ -12,7 +12,7 @@ G_WEIGHT = 0.75
 
 RUBRIC = """Evaluate the expected evidence gain of the proposed tool actions for this image question.
 You receive the question, options, successful historical tool calls and their feedback, remaining action budget, and unexecuted tool candidates.
-Score each candidate independently against the same history. A tool group receives one level. Several candidates may deserve the same level. Never assume that another proposal will run.
+Score each candidate independently against the same history. Several candidates may deserve the same level. Never assume that another proposal will run.
 
 3 = Directly checks a decisive unresolved detail with a suitable input or a clearly better view.
 2 = Supplies a necessary intermediate observation that a later step can still use.

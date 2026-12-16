@@ -1,5 +1,11 @@
 # MuSEAgent · Memory as Controller
 
+**MaC 主方法为 v3-lanes**。v3-fixed、v3-program-g、v3-joint-n 和 v3-stop 为消融，BG-MaC 为单独框架。
+
+每轮仍可产生多个候选。单个候选只允许调用一个工具或提交一个答案，最终只执行一个动作。恢复也遵循同一限制。ReAct 沿用 JSON，MaC 沿用原生工具格式。多调用提案整项判无效。单个工具仍可按其接口接收多个图片 ID。
+
+模型评估器复用主 Agent 收到的原始题图。N、S 额外接收成功工具返回的图片和文字，G 只接收原图与执行诊断、调用记录和契约。程序 G 校验图片 ID 和参数。普通 S 保留四组问答示例，v3-stop 与 BG-MaC 不使用示例。新评测使用独立目录，协议标记为 `single-tool-originals`。
+
 ## 单次请求与失败反馈
 
 ReAct 和全部 MaC 版本共用 20 次动作预算。不同候选和一次策略恢复依旧保留。候选筛选仅作用于普通候选池，恢复动作 R 直接交给工具，允许重复。缺参由工具校验。工具显存不足等执行错误消耗当前步，传回下一轮 Planner 和 G，不自动重试。N 与 S 仅读取成功的观察。无法解析的动作扣一次预算并反馈，无虚构工具记录。每个评估请求只调用一次，缺分保留为空。
@@ -48,17 +54,17 @@ system 使用 FRESH，user 包含原始图片、图片编号、问题、选项�
 4. 读取与测量，限 `ocr`、`estimate_region_depth`、`estimate_object_depth`、`calculator`。
 5. 相似度比较，限 `get_image2images_similarity`、`get_image2texts_similarity`、`get_text2images_similarity`。
 
-本轮池中已包含某类工具则跳过对应受限方向。组内任一函数越类即整组拒绝。跳过不补位，后续请求沿用原方向编号派生种子。恢复仍允许提交答案或任意合法工具。程序只做校验、去重和跳过，不生成裁剪或其他候选。
+本轮池中已包含某类工具则跳过对应受限方向。候选函数越类即拒绝。跳过不补位，后续请求沿用原方向编号派生种子。恢复仍允许提交答案或任意合法工具。程序只做校验、去重和跳过，不生成裁剪或其他候选。
 
 ### 基本流程与评审分支
 
-1. **输入**　11 个工具定义和说明 → 原图、题目和选项 → 完整已选调用、调用前说明、文字与图片反馈 → 本轮提案要求和输出格式。最近两组已选工具的反馈之后临时附执行前短评。
+1. **输入**　11 个工具定义和说明 → 原图、题目和选项 → 完整已选调用、调用前说明、文字与图片反馈 → 本轮提案要求和输出格式。最近两次已选工具的反馈之后临时附执行前短评。
 2. **提案**　每次只使用已经执行的历史。本轮已入池候选另列为未执行动作。跳过方向和短评不改变实际工具步数。
-3. **解析与过滤**　无工具的回复从末尾 `Answer: A` 等取选项，内部表示为 `ReturnAnswer`。检查工具名、参数 JSON Schema、组大小与选项范围。多个原生函数合成一个 `ToolGroup`，禁止组中混入 ReturnAnswer。按解析后整项相等去重，组内顺序有影响。消融 2 在提案结束后额外检查历史重复与执行前提，排除整项后不补采。
+3. **解析与过滤**　无工具的回复从末尾 `Answer: A` 等取选项，内部表示为 `ReturnAnswer`。检查工具名、参数 JSON Schema、调用数量与选项范围。一次提出多个函数或混合工具和答案时，整项拒绝。按解析后的动作去重。消融 2 在提案结束后额外检查历史重复与执行前提，排除整项后不补采。
 4. **同前缀重算基础分**　多候选时，在相同图文消息后接 ACTION、函数说明和 BASE。逐候选将规范 JSON 作为未结束的 assistant 尾部，用 `prompt_logprobs` 一次读取该动作各位置真实 token 的条件 logprob。核验切分边界、前缀 token 完全一致、数值有限。取后缀均值，排除解释、补提方向和其余候选。K 个候选发 K 条评分请求，单候选令 z=0 并照常评审。
-5. **评审**　v3-lanes、v3-fixed 对每项工具分别请求 N 和 G。v3-program-g 只对通过程序校验的工具逐项请求 N。v3-joint-n 一次向 N 提交所有工具，模型 G 仍逐项请求。每个工具组共用一份评价。以上四种方法对每个答案单独请求 S。v3-stop 沿用逐项 N/G，答案走缺口检查。每个评审项只请求一次，失败记 null。评审并发上限 2。
-6. **初选、恢复、执行**　按下式排序。如果触发恢复，给原生模型本轮候选、评审与校验错误，T=0.5 只重提一次。合法 R 直接执行，不和旧候选比较、不重评、不递归。无法执行的 R 占一轮并写回错误。只执行最后选中的动作。下一轮仅在最近两组已选工具的实际反馈后临时附对应短评。恢复组占一个位置且无短评。
-7. **预算**　环境最多 20 个工具步，一次组调用消耗组内函数数目。记录的动作轮数按一次提交的一组调用或一次终答计 1。ReAct 和 MaC 达到上限或无法继续时用 FRESH 和初始用户消息另答一次，标记 forced。恢复终答计正常提交。兜底失败保留在分母，跳过该题。
+5. **评审**　v3-lanes、v3-fixed 对每项工具分别请求 N 和 G。v3-program-g 只对通过程序校验的工具逐项请求 N。v3-joint-n 一次向 N 提交所有工具，模型 G 仍逐项请求。每个工具调用独立获得评价。以上四种方法对每个答案单独请求 S。v3-stop 沿用逐项 N/G，答案走缺口检查。每个评审项只请求一次，失败记 null。评审并发上限 2。
+6. **初选、恢复、执行**　按下式排序。如果触发恢复，给原生模型本轮候选、评审与校验错误，T=0.5 只重提一次。合法 R 直接执行，不和旧候选比较、不重评、不递归。无法执行的 R 占一轮并写回错误。只执行最后选中的动作。下一轮仅在最近两次已选工具的实际反馈后临时附对应短评。恢复工具调用占一个位置且无短评。
+7. **预算**　环境最多 20 个工具步，一个动作最多调用一个工具。记录的动作轮数按一次工具调用或一次终答计 1。ReAct 和 MaC 达到上限或无法继续时用 FRESH 和初始用户消息另答一次，标记 forced。恢复终答计正常提交。兜底失败保留在分母，跳过该题。
 
 ### 决策函数
 
@@ -76,7 +82,7 @@ $$
 i^*=\arg\max_i(z_i+2F_i).
 $$
 
-**消融 2** 对工具执行额外的程序校验。成功调用和明确的非瞬时失败均不能原样重复。唯一一次完全匹配发生在上一组且明确为瞬时故障时允许 Planner 再次主动提出该项。任一子调用不合格即拒绝整组，拒绝原因提供给恢复请求。校验通过的工具得分为 $z_i+2N_i$。程序 G 只筛普通池。恢复工具直接交给执行器。模型不收到 G 请求。
+**消融 2** 对工具执行额外的程序校验。成功调用和明确的非瞬时失败均不能原样重复。唯一一次完全匹配发生在上一次工具调用且明确为瞬时故障时允许 Planner 再次主动提出该项。调用不合格即拒绝该项，拒绝原因提供给恢复请求。校验通过的工具得分为 $z_i+2N_i$。程序 G 只筛普通池。恢复工具直接交给执行器。模型不收到 G 请求。
 
 **消融 3** 把 N 的等级 $l_i\in\{0,1,2,3\}$ 映射为 $N_i=(2l_i-3)/3$，保留原模型 G。工具的排序分为
 
@@ -178,7 +184,7 @@ assistant.tool_calls = [{"id":"call_{step}_{i}","type":"function","function":{"n
 tool (tool_call_id 对应上项) = Generated {output_id}: {description}. {formatted_data}
 user = {output_id}: {description}
        {returned image}
-user = REVIEW + "\n" + J(该组评审)
+user = REVIEW + "\n" + J(该动作评审)
 
 description ∈
 Zoomed in {img} at bbox_2d {bbox_2d} by {factor}x
@@ -213,23 +219,22 @@ S.system = S_VISUAL + "\n\n" + "\n\n".join(四组独立示例) + "\n" + FORMAT
 Correct answer: ({letter}) {choice text}
 
 call = {"args":{...},"tool":"{name}"}
-     | {"args":{"calls":[{call},...]},"tool":"ToolGroup"}
      | {"args":{"answer":"{letter}"},"tool":"ReturnAnswer"}
-成功记录 = {"call":{call},"group":{组首步号},"step":{工具步号},"success":true,"observation":"{实际文字反馈}","attachments":[返回图在本次附件中的序号...]}
-执行记录 = {"call":{call},"group":{组首步号},"step":{工具步号},"success":{true|false},"error":"{错误}","warning":"{警告}","warnings":[警告...]}
+成功记录 = {"call":{call},"group":{动作步号},"step":{工具步号},"success":true,"observation":"{实际文字反馈}","attachments":[返回图在本次附件中的序号...]}
+执行记录 = {"call":{call},"group":{动作步号},"step":{工具步号},"success":{true|false},"error":"{错误}","warning":"{警告}","warnings":[警告...]}
 candidate = {"call":{call},"candidate_id":"{从0起的序号}"}
-附件 = 按成功调用顺序排列的所有工具返回图，序号从 1 开始。无图时仅发送 JSON 文本。
+附件 = 主 Agent 的原图 + 按成功调用顺序排列的所有工具返回图，序号从 1 开始。无图时仅发送 JSON 文本。
 
-N.user = 附件 + J({"candidates":[candidate],"information":[全部成功记录...],"question":题干与选项,"remaining_action_rounds":20-step})
-G.user = J({"available_image_ids":[可用图片编号...],"candidates":[candidate],"history":[全部执行记录...],"prior_identical_steps":[完全匹配的步号...],"question":题干与选项,"system_feedback":[其他系统反馈...]})
-S.user = 附件 + J({"candidates":[candidate],"information":[全部成功记录...],"question":题干与选项})
+N.user = 附件 + J({"original_image_count":原图数量,"candidates":[candidate],"information":[全部成功记录...],"question":题干与选项,"remaining_action_rounds":20-step})
+G.user = 原图 + J({"original_image_count":原图数量,"available_image_ids":[可用图片编号...],"candidates":[candidate],"history":[全部执行记录...],"prior_identical_steps":[完全匹配的步号...],"question":题干与选项,"system_feedback":[其他系统反馈...]})
+S.user = 附件 + J({"original_image_count":原图数量,"candidates":[candidate],"information":[全部成功记录...],"question":题干与选项})
 
 grade = {"evaluation":"{sentence}","score":{-1|0|1},"suggestion":"{sentence}"} | null
 评审 = {"consistency":grade,"evidence":grade} | {"sufficiency":grade}
 恢复包 = {"candidates":[call,...],"grades":[评审,...],"trigger":"{trigger}","validation":["{错误或重复说明}",...]}
 ```
 
-G 对组动作按历史同组有序调用整体比较。错误和警告字段按实际情况提供。N、S 按单次调用的执行状态筛选，同组中失败的调用不影响成功项。成功但未检测到对象的结果也保留。无返回图时省略该条记录的 attachments。短评只在历史组的最后一个工具消息和相应图片之后插入。
+G 对照历史逐次比较函数名及参数。错误和警告字段按实际情况提供。N、S 在原图之外只接收成功调用的反馈。成功但未检测到对象的结果也保留。无返回图时省略该条记录的 attachments。短评只在该动作的工具消息和相应图片之后插入。
 
 **消融 3 的联合 N**
 
@@ -241,7 +246,7 @@ system 为 JOINT_N。user 与单项 N 共用同一批历史附件和文字，can
 
 ```text
 S.system = GAP_REVIEW
-S.user = 附件 + J({"question":题干与选项,"candidates":[candidate],"information":[全部成功记录...],"available_image_ids":[可用图片编号...],"available_tools":[各 function 对象...],"remaining_action_rounds":20-step})
+S.user = 附件 + J({"original_image_count":原图数量,"question":题干与选项,"candidates":[candidate],"information":[全部成功记录...],"available_image_ids":[可用图片编号...],"available_tools":[各 function 对象...],"remaining_action_rounds":20-step})
 gap = {"check":true|false,"evaluation":"{sentence}","gap":"{sentence}"|null,"tool":"{name}"|null}
 补查末条 user = "Action round {step+1}." + "\n\n" + GAP_FORCE + "\n\n" + J({"evaluation":评价,"gap":待查事实,"suggested_tool":建议工具名}) + "\n\n" + GAP_OUTPUT
 ```
@@ -252,10 +257,11 @@ gap = {"check":true|false,"evaluation":"{sentence}","gap":"{sentence}"|null,"too
 ````text
 Decide whether to delay this proposed answer for one concrete tool check.
 Use the question, options, proposed answer, successful calls and their feedback, available image IDs, tool contracts and remaining steps.
-Inspect what the returned views actually show, including whether the relevant target is visible and legible.
+Inspect what the original and returned views actually show, including whether the relevant target is visible and legible.
 Request a check only if a specific unresolved visual fact could change the answer and one available tool can use the current inputs to test it before the budget runs out.
 Allow submission if the evidence suffices, no useful check is feasible, or the proposed check would merely repeat an observation. Missing text alone does not establish a visual gap. A partial view does not invalidate observations from other views.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Never recommend another answer or assume an unexecuted result. Return exactly one JSON object with check, evaluation, gap and tool.
 Give one concise English sentence in evaluation. For check=true, state one testable fact in gap as one concise English sentence and name one registered function in tool. For check=false, set gap and tool to null. Each sentence must end with a period and use at most 18 words and 140 characters.
 ````
@@ -696,7 +702,8 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 ````
 
 </details>
@@ -710,7 +717,8 @@ Check whether this action can execute under its MuSE tool contract and whether i
 -1: prior_identical_steps contains an executed match. Cite its step. The same function on a different image, box, query, or argument list is a distinct call.
 0: A necessary input cannot be verified from the record. Identify what is uncertain.
 +1: The call meets its contract and has no exact match. Judge a crop's coordinates relative to its named source image. Expected gain and contents of unseen pixels are outside this axis.
-History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Use the originals only for input references and argument constraints. Tool result text and returned pixels are withheld. Their absence is not an execution failure.
 ````
 
 </details>
@@ -721,9 +729,10 @@ History contains every executed call, its execution status and any system diagno
 ````text
 Judge whether the available observations are sufficient to return the submitted answer to this question.
 +1: The available observations support the submitted answer.
-0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
+0: Sufficiency remains uncertain after inspecting the supplied images and observations.
 -1: The submitted answer lacks necessary support or conflicts with the observations.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence.
 ````
 
@@ -897,11 +906,11 @@ Propose one next action for this question.
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -911,7 +920,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -938,11 +947,11 @@ Give one valid next action. Address the reported issue if it applies. Do not ret
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -952,7 +961,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -971,7 +980,7 @@ Propose one useful next check in the assigned tool family.
 
 Choose a check that can resolve a specific missing observation using inputs already available.
 
-Every function in a tool group must belong to the assigned family.
+Use exactly one function from the assigned family.
 
 Earlier proposals are unexecuted. Do not assume their results.
 
@@ -988,7 +997,7 @@ Do not submit an answer.
 ````text
 Propose one distinct next action.
 
-Use native tool calls to check a useful unresolved detail, or submit an answer if the available evidence is sufficient.
+Use one native tool call to check a useful unresolved detail, or submit an answer if the available evidence is sufficient.
 
 Earlier proposals are unexecuted. Do not assume their results.
 
@@ -1055,7 +1064,7 @@ Specify a comparison relevant to the question through the arguments.
 ````text
 Evaluate the expected evidence gain of the proposed tool actions for this image question.
 You receive the question, options, successful historical tool calls and their feedback, remaining action budget, and unexecuted tool candidates.
-Score each candidate independently against the same history. A tool group receives one level. Several candidates may deserve the same level. Never assume that another proposal will run.
+Score each candidate independently against the same history. Several candidates may deserve the same level. Never assume that another proposal will run.
 
 3 = Directly checks a decisive unresolved detail with a suitable input or a clearly better view.
 2 = Supplies a necessary intermediate observation that a later step can still use.
@@ -1063,7 +1072,8 @@ Score each candidate independently against the same history. A tool group receiv
 0 = Irrelevant, already resolved, purely decorative, or unusable within the remaining steps.
 
 A detector query, a supplied label and a similarity score do not establish what an unseen image says. Do not penalize a useful intermediate step for failing to solve the entire question.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 
 Return one JSON object with a reviews array. Include each candidate_id exactly once, unchanged. Each item must contain candidate_id, level, evaluation and suggestion.
 Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.

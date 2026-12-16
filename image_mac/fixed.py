@@ -36,7 +36,7 @@ RESTRICTED = """Propose one useful next check in the assigned tool family.
 
 Choose a check that can resolve a specific missing observation using inputs already available.
 
-Every function in a tool group must belong to the assigned family.
+Use exactly one function from the assigned family.
 
 Earlier proposals are unexecuted. Do not assume their results.
 
@@ -46,24 +46,19 @@ Do not submit an answer."""
 
 FREE = """Propose one distinct next action.
 
-Use native tool calls to check a useful unresolved detail, or submit an answer if the available evidence is sufficient.
+Use one native tool call to check a useful unresolved detail, or submit an answer if the available evidence is sufficient.
 
 Earlier proposals are unexecuted. Do not assume their results.
 
 Return NO_ALTERNATIVE alone if there is no useful alternative."""
 
 
-def functions(action):
-    return action['args']['calls'] if action['tool'] == 'ToolGroup' else [action]
-
-
 def covered(family, pool):
-    return any(call['tool'] in family.tools for action in pool for call in functions(action))
+    return any(action['tool'] in family.tools for action in pool)
 
 
 def validate(family, action, text):
     if re.search(r'(?mi)^\s*Answer\s*:', text) or action['tool'] == 'ReturnAnswer':
         raise ValueError('Answer submitted in a tool-only proposal')
-    for call in functions(action):
-        if call['tool'] not in family.tools:
-            raise ValueError(f"Unexpected {call['tool']} in a proposal limited to {', '.join(family.tools)}")
+    if action['tool'] not in family.tools:
+        raise ValueError(f"Unexpected {action['tool']} in a proposal limited to {', '.join(family.tools)}")

@@ -38,16 +38,19 @@ def native_action(message, schemas, letters, remaining, *, dispatch=False):
         text=(message.get('content') or '').strip()
         if text=='NO_ALTERNATIVE':return None
         match=re.search(r'(?:^|\n)Answer:\s*\(?([A-Z])\)?[.]?\s*$',text)
-        if not match or match[1] not in letters:raise ValueError('Missing native Answer: option')
+        if (not match or match[1] not in letters or len(re.findall(r'(?mi)^\s*Answer\s*:', text)) != 1
+                or re.search(r'<tool_call>|<function=|(?m:^\s*NO_ALTERNATIVE\s*$)',text)):
+            raise ValueError('Expected one standalone Answer: option')
         return {'tool':ANSWER,'args':{'answer':match[1]}}
-    if len(tools)>remaining:raise ValueError('Tool group exceeds remaining budget')
-    actions=[]
-    for item in tools:
-        f=item['function']
-        actions.append(parse_action(canonical({'tool':f['name'],'args':json.loads(f['arguments'])}),schemas,letters,dispatch=dispatch))
-    if len(actions)>1 and any(a['tool']==ANSWER for a in actions):
-        raise ValueError('ReturnAnswer must be a standalone action')
-    return actions[0] if len(actions)==1 else {'tool':'ToolGroup','args':{'calls':actions}}
+    if len(tools) != 1 or remaining < 1:
+        raise ValueError('Exactly one tool call is allowed per action')
+    if re.search(r'(?mi)^\s*(?:Answer\s*:|NO_ALTERNATIVE\s*$)', message.get('content') or ''):
+        raise ValueError('A tool call cannot be combined with an answer or abstention')
+    f = tools[0]['function']
+    if f['name'] == ANSWER:
+        raise ValueError('Submit a standalone answer using Answer: <letter>')
+    return parse_action(canonical({'tool': f['name'], 'args': json.loads(f['arguments'])}),
+                        schemas, letters, dispatch=dispatch)
 
 
 def observations(history, *, with_ids=False):
@@ -148,22 +151,15 @@ class Selector:
             else:
                 rubric=p.N_VISUAL if axis=='evidence' else p.S_VISUAL
             if axis=='consistency':
-                used=call['args']['calls'] if call['tool']=='ToolGroup' else [call]
-                rubric+='\nTool contract:\n'+canonical([schemas[a['tool']] for a in used])
-                if call['tool'] == 'ToolGroup':
-                    groups = {}
-                    for row in history:
-                        groups.setdefault(row['group'], []).append(row['call'])
-                    identical = [step for step, actions in groups.items() if actions == used]
-                else:
-                    identical = [row['step'] for row in history if row['call'] == call]
+                rubric+='\nTool contract:\n'+canonical([schemas[call['tool']]])
+                identical = [row['step'] for row in history if row['call'] == call]
                 state.update(history=history, prior_identical_steps=identical)
             if axis=='evidence':state['remaining_action_rounds']=remaining
             if axis == 'sufficiency':
                 rubric += '\n\n' + self.examples
             state['candidates']=[{'candidate_id':str(index),'call':call}]
             content = (view.evidence_content(state) if axis!='consistency'
-                       else canonical(state))
+                       else view.diagnostic_content(state))
             async with self.limit:
                 try:
                     schema=p.RESPONSE_FORMAT
@@ -211,7 +207,7 @@ class Selector:
                 if gated:
                     if candidate['tool']==ANSWER:
                         raise ValueError('Only tools can enter the belief-gated pool')
-                    if bg.cost(candidate)>=remaining:
+                    if remaining < 2:
                         raise ValueError('Reserve one step for submission')
                     program_g.validate(candidate,records,schemas)
                 if family:

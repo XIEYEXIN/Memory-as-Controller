@@ -50,16 +50,19 @@ class History(unittest.IsolatedAsyncioTestCase):
         for axis in ['evidence','sufficiency']:
             m=captured[axis]
             body=m[1]['content']
-            self.assertEqual(body[:-1],[a,b])
+            self.assertEqual(body[:-1],[h[0]['content'][0],a,b])
+            self.assertEqual(json.loads(body[-1]['text'])['original_image_count'],1)
             info=json.loads(body[-1]['text'])['information']
             self.assertEqual([r['step'] for r in info],[1,3,4])
-            self.assertEqual([r.get('attachments') for r in info],[[1],[2],None])
+            self.assertEqual([r.get('attachments') for r in info],[[2],[3],None])
             self.assertIn('RESULT_D',str(info))
             self.assertNotIn('invalid box',str(m))
             self.assertNotIn('generation length limit',str(m))
         g=captured['consistency'][1]['content']
-        self.assertIsInstance(g,str)
+        self.assertEqual(g[:-1],[h[0]['content'][0]])
+        g=g[-1]['text']
         state=json.loads(g)
+        self.assertEqual(state['original_image_count'],1)
         self.assertEqual(state['prior_identical_steps'],[4])
         self.assertEqual(state['available_image_ids'],['img_0','img_1','img_2'])
         self.assertEqual([r['group'] for r in state['history']],[1,1,3,4])
@@ -68,7 +71,7 @@ class History(unittest.IsolatedAsyncioTestCase):
         self.assertIn('generation length limit',g)
         for forbidden in ['observation','RESULT_', 'ATTACH_', 'image_url']:
             self.assertNotIn(forbidden,g)
-        for forbidden in ('PRIVATE_', 'ORIGINAL', 'During the first 8 action steps'):
+        for forbidden in ('PRIVATE_', 'During the first 8 action steps'):
             self.assertNotIn(forbidden,str(captured))
 
     def test_only_completed_results(self):
@@ -81,3 +84,25 @@ class History(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(project([],[],[]).information,[])
         with self.assertRaises(ValueError):
             project(observations(h,with_ids=True),h,[dict(success=True)])
+
+    def test_two_originals_and_one_returned_image(self):
+        a, b, crop = image('A'), image('B'), image('CROP')
+        h = [dict(role='user', content=[a,dict(type='text',text='Question'),b]),
+             assistant('a'), result('a','Generated img_2: crop'),
+             dict(role='user', content=[crop])]
+        ctx = [dict(role='system',content='System'), *h]
+        view = project(observations(h,with_ids=True), ctx, [])
+        self.assertEqual(view.available_image_ids, ['img_0','img_1','img_2'])
+        for make, expected in ((view.evidence_content,[a,b,crop]), (view.diagnostic_content,[a,b]),
+                               (view.evidence_content,[a,b,crop])):
+            parts = make({})
+            self.assertEqual(len(parts),len(expected)+1)
+            for part, original in zip(parts,expected):
+                self.assertIs(part,original)
+            state = json.loads(parts[-1]['text'])
+            self.assertEqual(state['original_image_count'],2)
+            if len(expected)==3:
+                self.assertEqual(state['information'][0]['attachments'],[3])
+            else:
+                self.assertNotIn('information',state)
+        self.assertEqual(view.information[0]['attachments'],[1])

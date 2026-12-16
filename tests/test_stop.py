@@ -63,7 +63,7 @@ class Stop(unittest.IsolatedAsyncioTestCase):
         action,_ = await self.choose([A,NATIVE,B])
         self.assertEqual(action['args']['answer'],'B')
         self.assertEqual(self.pool['combined'],[None,-3,-1])
-        inputs=[json.loads(q[1]['content']) for q in self.stage('answer_gap')]
+        inputs=[json.loads(q[1]['content'][-1]['text']) for q in self.stage('answer_gap')]
         self.assertEqual([row['candidates'][0]['candidate_id'] for row in inputs],['0','2'])
         self.assertTrue(all(len(row['candidates'])==1 for row in inputs))
         self.assertFalse(self.stage('gap_tool'))

@@ -23,16 +23,22 @@ class ReviewHistory:
     history: list = field(default_factory=list)
     information: list = field(default_factory=list)
     images: list = field(default_factory=list)
+    originals: list = field(default_factory=list)
     available_image_ids: list = field(default_factory=list)
     system_feedback: list = field(default_factory=list)
 
+    def _content(self, state, images):
+        text = canonical(dict(state, original_image_count=len(self.originals)))
+        return [*images, dict(type='text', text='\n'+text)] if images else text
+
+    def diagnostic_content(self, state):
+        return self._content(state, self.originals)
+
     def evidence_content(self, state):
-        # vLLM renders the image sequence before text. Use one-based attachment
-        # positions in the JSON rather than relying on text/image interleaving.
-        text = canonical(dict(state, information=self.information))
-        if not self.images:
-            return text
-        return [*self.images, dict(type='text', text='\n'+text)]
+        # History indexes returned images from 1. Shift a copy for this request only.
+        info = [dict(row, attachments=[i + len(self.originals) for i in row['attachments']])
+                if 'attachments' in row else row for row in self.information]
+        return self._content(dict(state, information=info), [*self.originals, *self.images])
 
 
 def project(records, messages, statuses):
@@ -52,6 +58,7 @@ def project(records, messages, statuses):
             if current is not None:
                 attachments.setdefault(current, []).extend(images)
             elif i == 1:
+                view.originals = images
                 view.available_image_ids.extend(f'img_{j}' for j in range(len(images)))
         elif i > 1 and (role == 'system' or role == 'user' and isinstance(content, str)
                         and not content.startswith(prompts.REVIEW)):

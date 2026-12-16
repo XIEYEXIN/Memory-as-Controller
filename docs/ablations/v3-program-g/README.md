@@ -2,7 +2,7 @@
 
 [首提](#1-首提) · [五次补提](#2-五次补提) · [工具与答案评审](#3-工具与答案评审) · [决策与下一轮](#4-决策与下一轮) · [恢复重答](#5-恢复重答)
 
-原生工具与使用原则 → 原图、题目和选项 → 全部已执行历史，最近两组在真实反馈后附执行前评价 → 本次提案要求与输出格式 → 一个候选。
+原生工具与使用原则 → 原图、题目和选项 → 全部已执行历史，最近两次在真实反馈后附执行前评价 → 本次提案要求与输出格式 → 一个候选。
 
 对照 [v3-lanes](../../v3-lanes/README.md)。同一轮提案完成后，程序先排除可确定的非法或重复调用，再计算基础分。每个通过的工具候选独立评 N，答案独立评 S。没有 G 模型请求、G 分数或 G 评语。
 
@@ -130,11 +130,11 @@ Propose one next action for this question.
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -144,7 +144,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -231,11 +231,11 @@ Propose one next action for this question.
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -245,7 +245,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -276,7 +276,7 @@ img_0
 
 ## 2. 五次补提
 
-每次 T=1，执行历史保持不变。最多共六次采样，凑齐四项不同合法候选立即停。每轮仅标明当前步号，不再按前八步设置取证偏好。工具组整体计一个候选，执行时每个函数各占一步。每个输入末尾都列出当时已提出的未执行动作。NO_ALTERNATIVE 只跳过当前方向。
+每次 T=1，执行历史保持不变。最多共六次采样，凑齐四项不同合法候选立即停。每轮仅标明当前步号，不再按前八步设置取证偏好。每个工具候选只能调用一次函数，执行后计一步。每个输入末尾都列出当时已提出的未执行动作。NO_ALTERNATIVE 只跳过当前方向。
 
 <details>
 <summary>补提 1 · 纠正目标或补观察 → 放弃</summary>
@@ -383,11 +383,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -397,7 +397,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -527,11 +527,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -541,7 +541,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -682,11 +682,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -696,7 +696,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -826,11 +826,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -840,7 +840,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -970,11 +970,11 @@ Unexecuted candidates for this turn:
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -984,7 +984,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -1011,15 +1011,15 @@ NO_ALTERNATIVE
 
 ## 3. 工具与答案评审
 
-本轮 #0 为局部图 OCR，#1 为扩大原图裁剪，#2 为提交 B。图像附件 1 对应第 2 步返回的 img_1。N、S 读取全部成功调用及其图文反馈，不另附原图。评审不接收旧评语、Planner 说明、其他评估轴或未来工具结果。
+本轮 #0 为局部图 OCR，#1 为扩大原图裁剪，#2 为提交 B。附件 1 为原图，附件 2 对应第 2 步返回的 img_1。N、S 读取全部成功调用及其图文反馈，并接收原题图片。评审不接收旧评语、Planner 说明、其他评估轴或未来工具结果。
 
 ### 程序 G 的输入与输出
 
 首提和补提仍用 v3-lanes。解析器核对注册工具、必填字段、参数类型、Schema 中的枚举及范围和剩余步数。收集到四个不同候选或用尽六次提案后，程序按函数检查，过滤后不再补采。
 
 - 拒绝工具签名未声明的参数。图片 ID 只允许原始图和成功返回的可用图片。检查单图和多图参数。框须满足 0 ≤ left < right ≤ 1 且 0 ≤ top < bottom ≤ 1，嵌套框也检查。对象与相似度查询列表不得为空。计算器只检查字符和语法，不提前求值。
-- 工具名和参数与已执行调用完全相同，或组内重复同一函数及参数，整项排除。相近视野不按重复处理。仅当唯一一次匹配发生在上一组、执行失败且明确报超时、连接中断、限流或临时服务不可用等故障时，允许原样再试一次。空检测属于执行成功。
-- 只检查调用与系统状态，不读取成功工具返回的语义内容。不判断视觉收益。任一函数失败即拒绝整组，原因写入 validation。答案跳过此检查。通过的候选重新连续编号。
+- 工具名和参数与已执行调用完全相同，整项排除。相近视野不按重复处理。仅当唯一一次匹配发生在上一次工具调用、执行失败且明确报超时、连接中断、限流或临时服务不可用等故障时，允许原样再试一次。空检测属于执行成功。
+- 只检查调用与系统状态，不读取成功工具返回的语义内容。不判断视觉收益。候选校验失败即拒绝该项，原因写入 validation。答案跳过此检查。通过的候选重新连续编号。
 
 本轮校验输入示意
 
@@ -1100,11 +1100,12 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-<|vision_start|><|image_pad|><|vision_end|>
-{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|><|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"image":"img_1"},"tool":"ocr"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[2],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"original_image_count":1,"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1130,11 +1131,12 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-<|vision_start|><|image_pad|><|vision_end|>
-{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|><|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"1"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[2],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"original_image_count":1,"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1157,9 +1159,10 @@ Return exactly score, evaluation, and suggestion as JSON. Score this one candida
 <|im_start|>system
 Judge whether the available observations are sufficient to return the submitted answer to this question.
 +1: The available observations support the submitted answer.
-0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
+0: Sufficiency remains uncertain after inspecting the supplied images and observations.
 -1: The submitted answer lacks necessary support or conflicts with the observations.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence.
 
 What is the color of the pants worn by the person in the image?
@@ -1191,8 +1194,8 @@ What direction are the chairs facing in the image?
 Correct answer: (A) The chairs are facing each other
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-<|vision_start|><|image_pad|><|vision_end|>
-{"candidates":[{"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"2"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP"}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|><|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"answer":"B"},"tool":"ReturnAnswer"},"candidate_id":"2"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[2],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"original_image_count":1,"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP"}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1261,7 +1264,7 @@ Return exactly score, evaluation, and suggestion as JSON. Score this one candida
 - #1 扩大裁剪得 −0.32 + 2 × 0 = −0.32。
 - #2 提交 B 得 −0.12 + 2 × 0 = −0.12。
 
-最高分 #0 入选。同分取先入池项。仅最近两组已选工具在真实反馈之后临时附整组评审。
+最高分 #0 入选。同分取先入池项。仅最近两次已选工具在真实反馈之后临时附单项评审。
 
 <details>
 <summary>第 4 步完整请求 · 假设 OCR 返回 EXIT，第一步的短评已移出</summary>
@@ -1377,11 +1380,11 @@ Propose one next action for this question.
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -1391,7 +1394,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -1416,7 +1419,7 @@ Answer: B
 
 以下两个独立分支沿用第 3 步执行前的真实历史。空池或所有候选的所有适用轴均有效且为 −1 时，T=0.5 重提一次。若全是答案，所有 S 均为 −1 时同样触发。缺失评分不等于 −1。
 
-恢复请求中的 candidates 与 grades 按位置配对，validation 保存解析失败、重复和放弃记录。只接受一次原生工具调用、工具组或答案，不接受放弃。合法 R 直接执行或提交，不重评，不与原候选比较。已选的重复调用照常执行，缺参由工具返回错误。无法解析的 R 占一轮并反馈。恢复工具组占最近两组中的一个位置，没有新增短评。预算耗尽仍单独走 fresh no-tool。
+恢复请求中的 candidates 与 grades 按位置配对，validation 保存解析失败、重复和放弃记录。只接受一次原生工具调用或一个答案，不接受放弃。合法 R 直接执行或提交，不重评，不与原候选比较。已选的重复调用照常执行，缺参由工具返回错误。无法解析的 R 占一轮并反馈。恢复动作占最近两次中的一个位置，没有新增短评。预算耗尽仍单独走 fresh no-tool。
 
 
 ### 全负池
@@ -1430,11 +1433,12 @@ Score the expected evidence gain of this proposed action for the image question.
 0: The action rechecks a detail without a clear gain. Small changes to an overlapping crop can still be useful if the first crop cut off the target.
 -1: The action repeats a resolved check without adding information, examines an unrelated region, or produces an intermediate result that the remaining budget cannot use.
 Distinguish tool inputs from observations. A label supplied to visualize_regions is drawn by the caller. A crop returns pixels to the main agent; its image ID and coordinates alone do not tell you what those pixels show.
-The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
+The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0.
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence.
 Return exactly score, evaluation, and suggestion as JSON. Score this one candidate on your axis. Give the decisive assessment in evaluation and one actionable next step in suggestion. Write each text field as one concise English sentence ending with a period, at most 18 words and 140 characters. Base advice on the current state; never predict a tool result.<|im_end|>
 <|im_start|>user
-<|vision_start|><|image_pad|><|vision_end|>
-{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[1],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
+<|vision_start|><|image_pad|><|vision_end|><|vision_start|><|image_pad|><|vision_end|>
+{"candidates":[{"call":{"args":{"bbox_2d":[0.15,0.15,0.65,0.75],"image":"img_0"},"tool":"crop"},"candidate_id":"0"}],"information":[{"call":{"args":{"image":"img_0"},"tool":"ocr"},"group":1,"observation":"Extracted text: ","step":1,"success":true},{"attachments":[2],"call":{"args":{"bbox_2d":[0.2,0.2,0.6,0.7],"image":"img_0"},"tool":"crop"},"group":2,"observation":"Generated img_1: Cropped img_0 at bbox_2d [0.2, 0.2, 0.6, 0.7]","step":2,"success":true}],"original_image_count":1,"question":"Which word is printed on the panel?\n\n(A) OPEN\n(B) EXIT\n(C) HELP\n(D) STOP","remaining_action_rounds":18}<|im_end|>
 <|im_start|>assistant
 <think>
 
@@ -1552,11 +1556,11 @@ Give one valid next action. Address the reported issue if it applies. Do not ret
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -1566,7 +1570,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -1698,11 +1702,11 @@ Give one valid next action. Address the reported issue if it applies. Do not ret
 
 ## Response format
 
-Think step-by-step to analyze the question. Return one candidate, not a list. A group of tool calls counts as one candidate.
+Think step-by-step to analyze the question. Return one candidate: a single tool call or a single answer.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -1712,7 +1716,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:

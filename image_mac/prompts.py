@@ -31,7 +31,7 @@ RESPONSE_FORMAT = {"type": "json_schema", "json_schema": {"name": "action_review
 
 S = """Judge whether the available observations are sufficient to return the submitted answer to this question.
 +1: The available observations support the submitted answer.
-0: Sufficiency remains uncertain. The main agent may have seen detail unavailable to you.
+0: Sufficiency remains uncertain after inspecting the supplied images and observations.
 -1: The submitted answer lacks necessary support or conflicts with the observations."""
 
 ACTION = """Propose one next action for the current image question as a JSON object with exactly two fields: "tool" and "args". Use one registered tool name with its execution arguments, or ReturnAnswer with {"answer":"<option letter>"}. Image arguments use the available img_N IDs. For a single proposal output only the JSON object. When a list is requested, use the requested outer delimiters."""
@@ -49,13 +49,16 @@ LANES = (
 )
 ALTERNATIVES = """Propose a different next action for this SAME state, using the native tool interface or Answer: format. Earlier proposals are unexecuted. Changing only wording, zoom factor or option letter is insufficient. Return NO_ALTERNATIVE if this approach yields no useful alternative."""
 
-VISUAL_ACCESS = """The information array contains every successful tool call and its actual feedback in execution order. Attachment numbers start at 1 and refer to the returned images in this request, in order. Inspect those images together with their source calls and text. The original question images are visible to the Planner but are not separately attached here. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence."""
+ORIGINALS = """The first original_image_count attachments are the original question images, in order from img_0. Attachment positions start at 1. Image IDs start at 0."""
+VISUAL_ACCESS = ORIGINALS + """
+The information array contains successful calls and their actual feedback in execution order. Tool images follow the originals. Attachment positions in information count from 1 across the entire request. Inspect the original and returned images with the source calls and text. An empty detection does not establish absence. A caller-supplied label or box is not independent visual evidence."""
+
 
 N_VISUAL = N + '\n' + VISUAL_ACCESS
 S_VISUAL = S + '\n' + VISUAL_ACCESS + """
 Reference questions and correct answers from separate images illustrate the answer format. Judge this candidate using only its own evidence."""
-G_STATUS = G + """
-History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Tool result text and pixels are withheld. Their absence is not an execution failure."""
+G_STATUS = G + "\n" + ORIGINALS + """
+History contains every executed call, its execution status and any system diagnostics. Check image references against available_image_ids. Use system_feedback for additional execution errors or warnings. Use the originals only for input references and argument constraints. Tool result text and returned pixels are withheld. Their absence is not an execution failure."""
 
 
 def check_sentences(row):

@@ -10,7 +10,7 @@ Think step-by-step to analyze the question. Choose one response for this turn.
 
 1. Use tools
 You may briefly state what you want to check before the first call.
-Use one block per function. Use a registered function name, include all required parameters, and use only available image IDs.
+Call exactly one function in one tool block. Wait for its result before calling another tool. Use a registered function name, include all required parameters, and use only available image IDs.
 
 <tool_call>
 <function=FUNCTION_NAME>
@@ -20,7 +20,7 @@ PARAMETER_VALUE
 </function>
 </tool_call>
 
-Repeat the parameter block for each argument. Do not write anything after the last tool call.
+Repeat the parameter block for each argument. Do not include a second call, a final answer or any text after the tool block.
 
 2. Give the final answer
 When you have enough evidence, do not call a tool. Provide your final answer in this EXACT format on a new line:
@@ -87,11 +87,12 @@ def lane_request(step, attempt, calls, recovery=None, *, fixed_directions=False)
     else:
         parts += ['## First candidate', 'Propose one next action for this question.']
     form = OUTPUT.replace('Choose one response for this turn.',
-                          'Return one candidate, not a list. A group of tool calls counts as one candidate.')
+                          'Return one candidate: a single tool call or a single answer.')
     if attempt and recovery is None:
         number = 3
         if family:
-            form = form.split('\n\n2. Give the final answer')[0]
+            form = form.split('\n\n2. Give the final answer')[0].replace(
+                'a single tool call or a single answer.', 'a single tool call.')
             number = 2
         form += f'\n\n{number}. Decline this approach\nIf this approach adds no useful alternative, output only:\nNO_ALTERNATIVE'
     parts.append(form)

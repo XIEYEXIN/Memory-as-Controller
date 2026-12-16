@@ -9,7 +9,7 @@ from .wire import canonical, stable_seed
 
 RUBRIC = """Decide whether to delay this proposed answer for one concrete tool check.
 Use the question, options, proposed answer, successful calls and their feedback, available image IDs, tool contracts and remaining steps.
-Inspect what the returned views actually show, including whether the relevant target is visible and legible.
+Inspect what the original and returned views actually show, including whether the relevant target is visible and legible.
 Request a check only if a specific unresolved visual fact could change the answer and one available tool can use the current inputs to test it before the budget runs out.
 Allow submission if the evidence suffices, no useful check is feasible, or the proposed check would merely repeat an observation. Missing text alone does not establish a visual gap. A partial view does not invalidate observations from other views.
 """ + prompts.VISUAL_ACCESS + """

@@ -45,7 +45,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         program_g.validate(dict(tool='calculator',args=dict(expression='1/0')),view,SCHEMAS)  # no execution
         program_g.validate(dict(tool='crop',args=dict(image='img_1',bbox_2d=[0,0,1,1])),view,SCHEMAS)
 
-    def test_one_retry_after_transient_only_and_whole_group(self):
+    def test_one_retry_after_transient_only_and_reject_groups(self):
         action = dict(tool='ocr',args=dict(image='img_0'))
         other = dict(tool='ocr',args=dict(image='img_1'))
         row = dict(step=1,group=1,call=action,success=False,error='Read timeout')
@@ -60,9 +60,9 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         for success in (False,True):
             view.history = [dict(row,success=success,error='No text detected')]
             program_g.validate(other,view,SCHEMAS)
-            with self.assertRaisesRegex(ValueError,'call 2'):
+            with self.assertRaisesRegex(ValueError,'one registered tool'):
                 program_g.validate(dict(tool='ToolGroup',args=dict(calls=[other,action])),view,SCHEMAS)
-        with self.assertRaisesRegex(ValueError,'in this group'):
+        with self.assertRaisesRegex(ValueError,'one registered tool'):
             program_g.validate(dict(tool='ToolGroup',args=dict(calls=[other,other])),view,SCHEMAS)
 
     async def simulate(self,mode,replies,*,batches=(),scores=None):
@@ -117,7 +117,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.pool['combined'],[-.1,1.9,2.9])
         self.assertEqual(review['evidence']['level'],3)
         query=next(m for stage,m in self.requests if stage=='joint_evidence')
-        self.assertEqual([c['candidate_id'] for c in json.loads(query[1]['content'])['candidates']],['0','2'])
+        self.assertEqual([c['candidate_id'] for c in json.loads(query[1]['content'][-1]['text'])['candidates']],['0','2'])
         self.assertNotIn('Plan for',str(query))
         self.assertNotIn('ReturnAnswer',str(query))
 
@@ -126,7 +126,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         b=proposal('calculator',expression='1+2')
         await self.simulate('v3-joint-n',[a,b]+[SKIP]*4,
             batches=[batch(item(1,2),item(0,1),item(0,3)),batch(item(1,0))])
-        requests=[json.loads(m[1]['content']) for stage,m in self.requests if stage=='joint_evidence']
+        requests=[json.loads(m[1]['content'][-1]['text']) for stage,m in self.requests if stage=='joint_evidence']
         self.assertEqual(len(requests),1)
         self.assertEqual(self.counts['consistency'],2)
         self.assertIsNone(self.pool['grades'][0]['evidence'])
@@ -152,7 +152,7 @@ class Tools(unittest.IsolatedAsyncioTestCase):
             self.assertIn('Generated img_1',str(m))
             return batch(item(3,2))
         sel=Selector(Mock(generation=generate),'v3-joint-n',42,'q','Read?','AB','shots')
-        result=await joint_n.review(sel,[(3,dict(tool='ToolGroup',args={'calls':[]}))],view,2,18,'normal')
+        result=await joint_n.review(sel,[(3,dict(tool='ocr',args={'image':'img_0'}))],view,2,18,'normal')
         self.assertAlmostEqual(result[3]['score'],1/3)
 
     def test_control_strength_and_missing(self):

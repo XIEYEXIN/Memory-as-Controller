@@ -1,4 +1,4 @@
-"""Deterministic checks on parsed MuSE tool groups. Never execute a proposal here."""
+"""Deterministic checks on one parsed MuSE tool call. Never execute a proposal here."""
 import ast
 import re
 
@@ -45,23 +45,21 @@ def validate(action, view, schemas):
     """Candidate filter only. A selected recovery goes through normal execution."""
     if action['tool'] == 'ReturnAnswer':
         return
-    calls = action['args']['calls'] if action['tool'] == 'ToolGroup' else [action]
-    for pos, call in enumerate(calls):
-        name = call['tool']
-        try:
-            extra = call['args'].keys() - schemas[name]['parameters']['properties'].keys()
-            if extra:
-                raise ValueError(f'unknown arguments {sorted(extra)}')
-            _check_arguments(name, call['args'], view.available_image_ids)
-            if call in calls[:pos]:
-                raise ValueError('identical call repeated in this group')
-            matches = [row for row in view.history if row['call'] == call]
-            if matches:
-                last = matches[-1]
-                retry = (len(matches) == 1 and not last['success']
-                         and last['group'] == view.history[-1]['group']
-                         and _TRANSIENT.search(str(last.get('error', ''))))
-                if not retry:
-                    raise ValueError(f'identical to executed step {last["step"]}')
-        except ValueError as exc:
-            raise ValueError(f'Program G: call {pos+1} ({name}): {exc}') from exc
+    name = action['tool']
+    if name not in schemas:
+        raise ValueError('Program G: expected one registered tool')
+    try:
+        extra = action['args'].keys() - schemas[name]['parameters']['properties'].keys()
+        if extra:
+            raise ValueError(f'unknown arguments {sorted(extra)}')
+        _check_arguments(name, action['args'], view.available_image_ids)
+        matches = [row for row in view.history if row['call'] == action]
+        if matches:
+            last = matches[-1]
+            retry = (len(matches) == 1 and not last['success']
+                     and last['step'] == view.history[-1]['step']
+                     and _TRANSIENT.search(str(last.get('error', ''))))
+            if not retry:
+                raise ValueError(f'identical to executed step {last["step"]}')
+    except ValueError as exc:
+        raise ValueError(f'Program G: {name}: {exc}') from exc

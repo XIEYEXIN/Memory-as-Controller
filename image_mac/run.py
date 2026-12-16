@@ -130,8 +130,10 @@ class ImageAgent(MultimodalAgent):
         self.wire.emit('selected',step=step,call=call,grades=review)
         if call['tool']==ANSWER:
             return dict(answer='Answer: '+call['args']['answer'],tool_calls=[])
-        actions=call['args']['calls'] if call['tool']=='ToolGroup' else [call]
-        functions=[dict(id=f'call_{step}_{i}',type='function',function=dict(name=a['tool'],arguments=canonical(a['args']))) for i,a in enumerate(actions)]
+        if call['tool'] == 'ToolGroup':
+            return dict(retry_feedback='Action failed: only one tool may run. No tool was executed.')
+        functions=[dict(id=f'call_{step}_0', type='function',
+                        function=dict(name=call['tool'], arguments=canonical(call['args'])))]
         self.selected.append((functions[-1]['id'],review))
         return dict(answer=self.selector.selected_text,tool_calls=functions)
     def _call_tool(self,tool_name,arguments):
@@ -202,8 +204,9 @@ async def run(args):
     if args.mode!='notool':
         protocol['profile'] += '/schema-last'
     if args.mode in MAC_MODES:
-        protocol.update(proposal='fixed' if args.mode=='v3-fixed' else 'lanes',
-                        review='returned_images',decision='linear',split='evaluation')
+        protocol['profile'] += '/single-tool-originals'
+        protocol.update(max_tools_per_action=1, proposal='fixed' if args.mode=='v3-fixed' else 'lanes',
+                        review='original_and_returned_images',decision='linear',split='evaluation')
     if args.mode == 'bg-mac':
         protocol.update(proposal='tool_only_lanes',g='program_filter',n='joint_visual',
                         review='original_and_returned_images',s='answer_gap',review_examples=0,
@@ -243,6 +246,8 @@ async def run(args):
         # Preserve immutable, separately reported legacy records. Never replay
         # questions already attempted by a different version of the harness.
         old=json.loads((prior/'protocol.json').read_text())
+        if args.mode in MAC_MODES and any(old.get(k) != protocol[k] for k in ('max_tools_per_action', 'review')):
+            raise ValueError('Prior run used a different tool limit or evaluator image protocol')
         for key in ('model','benchmark','decode_seed','dataset_sha256','mode','tools','vision','max_iterations'):
             if protocol[key]!=old[key]:raise ValueError(f'Prior run mismatch: {key}')
         if [s['idx'] for s in samples]!=old['cohort']:raise ValueError('Prior cohort mismatch')

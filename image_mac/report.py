@@ -10,8 +10,8 @@ def summarize(directory):
     manifest = json.loads((directory / 'protocol.json').read_text())
     if manifest['mode'] not in ('notool','react',*MAC_MODES):
         return None
-    review = 'original_and_returned_images' if manifest['mode']=='bg-mac' else 'returned_images'
-    if manifest['mode'] in MAC_MODES and manifest.get('review') != review:
+    if manifest['mode'] in MAC_MODES and (
+            manifest.get('review') != 'original_and_returned_images' or manifest.get('max_tools_per_action') != 1):
         return None
     if manifest['mode']=='react' and (manifest.get('parser')!='single_json' or manifest.get('on_limit')!='fresh_with_notool_seed'
                                      or manifest.get('on_length')!='failed_step_feedback'):

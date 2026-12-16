@@ -5,16 +5,22 @@ from image_mac.wire import stable_seed
 
 
 class ImageDecisions(unittest.TestCase):
-    def test_native_group_is_one_candidate(self):
+    def test_multiple_calls_never_enter_the_pool_or_recovery(self):
         fn = {'name': 'crop', 'parameters': {'type': 'object'}}
         calls = [dict(id=str(i), function=dict(name='crop', arguments='{}')) for i in range(2)]
         message = dict(role='assistant', content='', tool_calls=calls)
-        candidate = native_action(message, {'crop': fn}, 'AB', 2)
-        self.assertEqual(candidate['tool'], 'ToolGroup')
+        for dispatch in (True, False):
+            with self.assertRaisesRegex(ValueError, 'Exactly one'):
+                native_action(message, {'crop': fn}, 'AB', 2, dispatch=dispatch)
+            for malformed in (dict(content="Answer: A",tool_calls=calls[:1]),
+                              dict(content="Answer: A\nAnswer: B"),
+                              dict(content="NO_ALTERNATIVE\nAnswer: B")):
+                with self.assertRaises(ValueError):
+                    native_action(malformed, {'crop':fn}, 'AB', 2, dispatch=dispatch)
         with self.assertRaises(ValueError):
             native_action(message, {'crop': fn}, 'AB', 1)
         mixed = [calls[0], dict(id='1',function=dict(name=ANSWER, arguments='{"answer":"A"}'))]
-        with self.assertRaisesRegex(ValueError, 'standalone'):
+        with self.assertRaisesRegex(ValueError, 'Exactly one'):
             native_action(dict(tool_calls=mixed), {'crop': fn}, 'AB', 2)
         history = [message, dict(role='tool', tool_call_id='0', content='img_1'),
                    dict(role='tool', tool_call_id='1', content='An error occurred when calling tool crop')]
@@ -22,7 +28,7 @@ class ImageDecisions(unittest.TestCase):
         self.assertEqual(a['group'], b['group'])
         self.assertTrue(a['success'])
         self.assertFalse(b['success'])
-        self.assertEqual([a['call'], b['call']], candidate['args']['calls'])
+        self.assertEqual([a['call'], b['call']], [dict(tool='crop', args={})]*2)
         revised = feedback_history(history, [('1', {'evidence': None})])
         self.assertEqual(revised[:-1], history)
         self.assertEqual(revised[-1]['role'], 'user')
@@ -62,3 +68,18 @@ class ImageDecisions(unittest.TestCase):
         self.assertEqual([c.args[1] for c in wire.generation.call_args_list], [0,1,1,1,1,1])
         for hint, call in zip(prompts.LANES, wire.generation.call_args_list[1:]):
             self.assertIn(hint, call.args[0][-1]['content'])
+
+    def test_multiple_calls_rejected_even_in_repair(self):
+        import asyncio
+        from unittest.mock import AsyncMock, Mock
+        from image_mac.controller import InvalidAction, Selector
+        fn = dict(name='crop', parameters={'type':'object'})
+        reply = dict(content='', tool_calls=[dict(function=dict(name='crop',arguments='{}'))]*2)
+        for mode in ('v3-lanes','v3-fixed','v3-program-g','v3-joint-n','v3-stop'):
+            wire = Mock()
+            wire.generation = AsyncMock(return_value=(reply,'tool_calls'))
+            sel = Selector(wire,mode,42,'qid','Question','AB','examples')
+            with self.assertRaisesRegex(InvalidAction, 'Exactly one'):
+                asyncio.run(sel.choose([],[],[dict(function=fn)],0,20))
+            self.assertEqual(wire.generation.await_count,7)
+            wire.logits.assert_not_called()

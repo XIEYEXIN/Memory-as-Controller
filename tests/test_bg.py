@@ -69,8 +69,8 @@ class Distribution(unittest.IsolatedAsyncioTestCase):
 
     def test_image_indices(self):
         view=ReviewHistory(images=[dict(type='image',id=3)],information=[dict(attachments=[1])])
-        packed=bg.VisualState(view,[CTX[0],dict(role='user',content=[dict(type='image',id=i) for i in (1,2)])])
-        parts=packed.evidence_content({})
+        view.originals=[dict(type='image',id=i) for i in (1,2)]
+        parts=view.evidence_content({})
         self.assertEqual([x['id'] for x in parts[:-1]],[1,2,3])
         state=json.loads(parts[-1]['text'])
         self.assertEqual(state['original_image_count'],2)

@@ -60,10 +60,10 @@ class Fixed(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result[0],pool['calls'][0])
 
     async def test_skip_covered_families_keeps_seeds(self):
-        # A free group covers two later slots. No generated crop or replacement request.
-        result,pool,requests=await self.simulate([tool('localize_objects','crop'),ANSWER,tool('ocr','calculator'),SKIP])
-        self.assertEqual([c.args[2] for c in requests],[stable_seed(42,'q',0,'proposal',i) for i in (0,3,4,5)])
-        self.assertEqual([a['tool'] for a in pool['calls']],['ToolGroup','ReturnAnswer','ToolGroup'])
+        # The anchor covers localization. Later seeds must not shift.
+        result,pool,requests=await self.simulate([tool('localize_objects'),SKIP,ANSWER,tool('ocr'),SKIP])
+        self.assertEqual([c.args[2] for c in requests],[stable_seed(42,'q',0,'proposal',i) for i in (0,2,3,4,5)])
+        self.assertEqual([a['tool'] for a in pool['calls']],['localize_objects','ReturnAnswer','ocr'])
         self.assertEqual(len(pool['grades'][2]),2)
 
     async def test_early_stop_and_no_forced_answer(self):

@@ -1,5 +1,4 @@
 """Belief-Gated MaC. Proposal lanes, tool ranking and stopping are separate decisions."""
-from dataclasses import replace
 import math
 
 from . import belief, joint_n, ordered, program_g, prompts, stop
@@ -21,19 +20,19 @@ LANES = (*prompts.LANES[:2],
          *prompts.LANES[3:])
 FORM = ordered.OUTPUT.split('\n\n2. Give the final answer')[0].replace(
     'Choose one response for this turn.',
-    'Propose one tool candidate, not a list of alternatives. A group of calls counts as one candidate. Do not submit an answer.') + """
+    'Propose exactly one tool call. Do not submit an answer.') + """
 
 2. Decline this approach
 If no useful tool check is available for this approach, output only:
 NO_ALTERNATIVE"""
 
-VISUAL = """The first original_image_count attachments are the original question images, starting with img_0. The information array contains every successful historical call and its actual feedback. Its attachment indices are one-based across all images in this request. Inspect the referenced images together with their source calls. An empty detection does not establish absence. A caller-supplied label or box is not independent evidence."""
+VISUAL = prompts.VISUAL_ACCESS
 
 N = """Evaluate the expected new evidence from each proposed tool action for the image question.
 Compare the current views and observations with what this particular input and operation can reveal. Identify one unresolved fact and explain how the proposed action could help. Relevance alone is insufficient.
 """ + VISUAL + """
 
-Score each unexecuted candidate against the same history. Treat a group as one action. Do not assume another candidate runs. Ties are allowed. Apply the first matching rule.
+Score each unexecuted candidate against the same history. Do not assume another candidate runs. Ties are allowed. Apply the first matching rule.
 0 = The check is unrelated, already resolved, purely decorative, or unusable before submission. Repeating the same observation without a new source or method adds nothing.
 3 = The action can directly verify an unresolved fact that could change the answer. The target and input are suitable, such as reading still unclear text in a well-framed crop.
 2 = The action supplies a necessary intermediate observation for a specific feasible next check. For example, locating a hard-to-find target enables a later detail crop. The action need not solve the whole question.
@@ -43,9 +42,7 @@ Allow for later use of the result and reserve one step to submit the answer. Do 
 Return one JSON object with a reviews array. Include every candidate_id exactly once, unchanged. Each item must contain candidate_id, level, evaluation and suggestion.
 In evaluation name the unresolved fact and likely gain, or explain why none remains. In suggestion give one actionable next step. Use one concise English sentence per field ending with a period, at most 18 words and 140 characters. Never claim a proposed result has occurred."""
 
-S = stop.RUBRIC.replace(prompts.VISUAL_ACCESS,VISUAL).replace(
-    'Inspect what the returned views actually show',
-    'Inspect what the original and returned views actually show')
+S = stop.RUBRIC
 
 
 def lane(step,i,calls):
@@ -58,20 +55,6 @@ def lane(step,i,calls):
     return '\n\n'.join([*parts,FORM])
 
 
-class VisualState:
-    def __init__(self,view,context):
-        content = context[1]['content']
-        images = [p for p in content if p['type'] in ('image','image_url')] if isinstance(content,list) else []
-        self.originals = len(images)
-        info = [dict(row,attachments=[i+self.originals for i in row['attachments']])
-                if 'attachments' in row else row for row in view.information]
-        self.view = replace(view,information=info,images=[*images,*view.images])
-        self.available_image_ids = view.available_image_ids
-
-    def evidence_content(self,state):
-        return self.view.evidence_content(dict(state,original_image_count=self.originals))
-
-
 def uncertainty(q):
     return min(1.,max(0.,(1.-max(q.values()))/(1.-1./len(q))))
 
@@ -81,15 +64,11 @@ def priority(level,u,step):
     return round(WEIGHT[level]*(max(u,FIRST_FLOOR) if step==0 else u),12)
 
 
-def cost(action):
-    return len(action['args']['calls']) if action['tool']=='ToolGroup' else 1
-
-
 async def decide(sel,context,base_context,schemas,records,step,remaining,calls,texts,errors):
     q = await belief.read(sel.wire,context,sel.letters)
     answer = dict(tool='ReturnAnswer',args=dict(answer=max(q,key=q.get)))
     u = uncertainty(q)
-    view = VisualState(records,context)
+    view = records
     reviews = await joint_n.review(sel,list(enumerate(calls)),view,step,remaining,'normal',rubric=N)
     rows = [reviews[i] for i in range(len(calls))]
     levels = [row['level'] if row is not None else None for row in rows]

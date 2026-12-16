@@ -76,7 +76,7 @@ class Ordered(unittest.TestCase):
         m,t=wire.generation.await_args.args[:2]
         self.assertEqual((t,s.grade.await_count),(.5,1))
         self.assertNotIn('During the first 8 action steps',str(m))
-        for field in ('Missing native Answer: option','Missing text.','Try OCR.','## Response format'):
+        for field in ('Expected one standalone Answer: option','Missing text.','Try OCR.','## Response format'):
             self.assertIn(field,m[-1]['content'])
         self.assertNotIn('3. Decline',m[-1]['content'])
 
