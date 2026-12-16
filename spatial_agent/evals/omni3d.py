@@ -115,14 +115,14 @@ class Omni3DBench(BaseBenchmark):
             if gt_val == 0:
                 return abs(pred_val)
             return abs(pred_val - gt_val) / abs(gt_val)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             return None
 
     def _compare_int(self, pred_str: str, gt_raw: Any) -> bool:
         """Exact match for int answers."""
         try:
             return int(round(float(pred_str))) == int(gt_raw)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, OverflowError):
             return False
 
     def _compare_str(self, pred_str: str, gt_raw: Any) -> bool:
@@ -130,12 +130,13 @@ class Omni3DBench(BaseBenchmark):
         return pred_str.strip().lower() == str(gt_raw).strip().lower()
 
     def evaluate_single(self, sample, prediction: str) -> float:
-        """Score a single sample: rel error for float, exact match for int/str."""
+        """Use the same threshold mean for floats as the full benchmark."""
         pred = self.extract_answer(prediction)
         at = sample.answer_type
         if at == "float":
             rel_err = self._float_relative_error(pred, sample.answer_raw)
-            return 1.0 if (rel_err is not None and rel_err < 0.1) else 0.0
+            return sum(rel_err is not None and rel_err < thr
+                       for thr in self.FLOAT_THRESHOLDS) / len(self.FLOAT_THRESHOLDS)
         elif at == "int":
             return 1.0 if self._compare_int(pred, sample.answer_raw) else 0.0
         else:
@@ -181,6 +182,7 @@ class Omni3DBench(BaseBenchmark):
                 "prediction": pred_raw,
                 "extracted": pred,
                 "correct": is_correct,
+                "score": self.evaluate_single(sample, pred_raw),
             })
 
         # Float: Mean Relative Accuracy (MRA) across thresholds (VADAR protocol)

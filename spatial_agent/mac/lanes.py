@@ -87,17 +87,21 @@ async def evaluate(state, env, pool, emit):
         cid = candidate['candidate_id']
         request = prompts.messages(axis, state, cfg, candidate, access, initial)
         async with limit:
-            raw, _, meta = await client.generate(
-                request, role_params=cfg.evaluator_params, session_id=session,
-                usage_session_id=session, response_format=prompts.SCHEMA,
-                seed=seed_for(cfg,session,step,'normal',cid,axis,0),
-                purpose=axis+'_evaluator', return_metadata=True)
+            from openai import APIError
+            from httpx import HTTPError
             try:
+                raw, _, meta = await client.generate(
+                    request, role_params=cfg.evaluator_params, session_id=session,
+                    usage_session_id=session, response_format=prompts.SCHEMA,
+                    seed=seed_for(cfg,session,step,'normal',cid,axis,0),
+                    purpose=axis+'_evaluator', return_metadata=True)
                 if meta.get('finish_reason') != 'stop' or meta.get('output_truncated') or not raw:
                     raise ValueError('Incomplete review: '+str(meta.get('finish_reason')))
                 return prompts.parse_grade(raw)
-            except (ValueError, TypeError) as exc:
-                emit('evaluator_error',candidate_id=cid,axis=axis,attempt=1,error=str(exc)[:300])
+            except (APIError, HTTPError, TimeoutError, ValueError, TypeError, RuntimeError) as exc:
+                # Keep other axes. Do not retry, invent a grade, or submit a fresh answer.
+                emit('evaluator_error',candidate_id=cid,axis=axis,attempt=1,
+                     error_type=type(exc).__name__,error=str(exc)[:300])
         return None
 
     async def one(candidate):

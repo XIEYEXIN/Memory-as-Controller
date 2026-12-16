@@ -117,7 +117,7 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
             raise ValueError(invalid)
         if executor_type == "react":
             if agent_config.spatial_protocol == "v3-lanes":
-                _, parsed = validate_action(raw_text, state["step_count"], state["instruction"],
+                validated_call, parsed = validate_action(raw_text, state["step_count"], state["instruction"],
                                             cfg.get("option_labels"))
             else:
                 parsed = ReactResponseValidator.validate(raw_text, step=state["step_count"])
@@ -159,9 +159,12 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         "code": parsed.code,
     }
     if executor_type == "react":
-        clean = LLMResponseValidator._strip_thinking(raw_text) or raw_text
-        envelope = ReactResponseValidator._parse_markdown_schema(clean)
-        response_dict["tool_call"] = json.loads(envelope["tool_call"])
+        if agent_config.spatial_protocol == "v3-lanes":
+            response_dict["tool_call"] = validated_call
+        else:
+            clean = LLMResponseValidator._strip_thinking(raw_text) or raw_text
+            envelope = ReactResponseValidator._parse_markdown_schema(clean)
+            response_dict["tool_call"] = json.loads(envelope["tool_call"])
 
     # Code and legacy ReAct histories use the internal Python form. Current
     # structured runs keep the original Markdown + JSON instead.

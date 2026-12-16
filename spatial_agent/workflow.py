@@ -88,6 +88,8 @@ class KernelPool:
 
     async def release(self, km: JupyterKernelManager) -> None:
         """Return a kernel to the pool for reuse."""
+        # The restart file belongs to a single sample, including its recovery.
+        km.set_injection_code("")
         if km.is_running:
             await self._available.put(km)
         else:
