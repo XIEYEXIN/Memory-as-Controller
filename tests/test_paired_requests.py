@@ -67,17 +67,22 @@ def test_review_images_without_examples(bench):
     record=dict(step=0,call=SHOW,status='success',feedback='TOOL_VALUE',attachments=[IMG],
                 observation=memory.observation({},'status\n[Output]\nTOOL_VALUE',1))
     state.update(mac_history=[record])
-    for axis,expected,ids in [('consistency',frames,None),('sufficiency',frames+[IMG],[3]),('evidence',[IMG],[1])]:
+    evidence_views = []
+    for axis,expected,ids in [('consistency',frames,None),('sufficiency',frames+[IMG],[3]),('evidence',frames+[IMG],[3])]:
         candidate=dict(candidate_id='c1',call=A if axis=='sufficiency' else SHOW)
         sys,user=prompts.messages(axis,state,cfg,candidate,access,original)
         assert 'Correct answer:' not in sys['content'] and 'Reference questions' not in sys['content']
         assert user['content'][1:]==expected
         data=json.loads(user['content'][0]['text'])
-        if axis!='evidence':
-            assert 'InputImages_2[2]' in data['initial_frame_labels'][1]
+        assert 'InputImages_2[2]' in data['initial_frame_labels'][1]
         if ids:
             assert data['information'][0]['attachments']==ids
+            assert data['remaining_action_rounds']==state['max_steps']-state['step_count']
+            assert 'not attached here' not in sys['content']
+            data.pop('candidates')
+            evidence_views.append((data,user['content'][1:]))
         else:
             assert 'TOOL_VALUE' not in str(data) and 'information' not in data
+    assert evidence_views[0]==evidence_views[1]
     with pytest.raises(ValueError):
         prompts.initial_frames([HumanMessage(content=[IMG])],access)

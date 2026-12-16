@@ -120,14 +120,12 @@ def messages(axis, state, cfg, candidate, access, initial=()):
     payload = dict(question=state['instruction'], metadata=metadata_view(state['input_metadata']),
                    initial_visual_access=access, candidates=[dict(candidate_id=candidate['candidate_id'], call=call)])
     history = state.get('mac_history', [])
-    images = []
-    if axis in ('consistency', 'sufficiency'):
-        labels = key_frame_labels(access.get('key_frame_indices'),
-                                  access.get('key_frame_list_indices'), access.get('key_frame_video_idx'))
-        if len(labels) != len(initial) or len(initial) != access.get('key_frame_count', 0):
-            raise ValueError('Every initial review image needs a matching frame label')
-        payload['initial_frame_labels'] = labels
-        images.extend(initial)
+    images = list(initial)
+    labels = key_frame_labels(access.get('key_frame_indices'),
+                              access.get('key_frame_list_indices'), access.get('key_frame_video_idx'))
+    if len(labels) != len(initial) or len(initial) != access.get('key_frame_count', 0):
+        raise ValueError('Every initial review image needs a matching frame label')
+    payload['initial_frame_labels'] = labels
     if axis == 'consistency':
         if state.get('action_errors'):
             payload['system_feedback']=state['action_errors']
@@ -141,13 +139,13 @@ def messages(axis, state, cfg, candidate, access, initial=()):
         rubric = G + '\n' + INITIAL + '\nTool contract:\n' + CONTRACT + ('\n'+docs if docs else '')
     else:
         if axis == 'evidence':
-            rubric = N + '\n' + VISUAL + '\nInitial frames and reference images are visible to the main agent but not attached here.'
-            payload['remaining_action_rounds'] = state['max_steps'] - state['step_count']
+            rubric = N + '\nJudge what this tool could add beyond the initial frames and successful tool feedback.'
         elif axis == 'sufficiency':
-            rubric = S + '\n' + INITIAL + '\n' + VISUAL
-            rubric += '\nJudge the answer using both initial frames and successful tool feedback. Seeing the same image twice is not independent confirmation.'
+            rubric = S + '\nJudge the answer using both initial frames and successful tool feedback.'
         else:
             raise ValueError(axis)
+        rubric += '\n' + INITIAL + '\n' + VISUAL + '\nSeeing the same image twice is not independent confirmation.'
+        payload['remaining_action_rounds'] = state['max_steps'] - state['step_count']
         info = []
         for r in history:
             if r['status'] != 'success':
