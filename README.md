@@ -1,5 +1,7 @@
 # SpatialClaw · MaC v3-lanes
 
+[仓库首页](https://github.com/XIEYEXIN/Memory-as-Controller) · [模型](protocol/model.json) · [VSI 配置](protocol/dataset.json) · [CVBench 配置](protocol/cv.json) · [完整提示词](#完整提示词)
+
 基于修复版 StructuredToolCall ReAct。沿用一次开头规划、关键帧映射、原生工具及 Python 表达式、Jupyter、实际返回值和错误反馈。默认 30 个动作轮次。模型各角色均使用 Instruct，关闭 thinking。
 
 ## 每轮决策
@@ -15,7 +17,7 @@
 
 ## 配对评测
 
-本分支包含共用的 ReAct、独立 no-tool 和 v3-lanes。使用 `protocol/model.json` 中的 Qwen3.5-9B Instruct 设置，按需修改本地服务地址。将名为 `Omni3D-Bench` 和 `OSI-Bench` 的数据目录放在工作目录的 `data/` 下。先配置依赖和工具服务，见 [安装说明](docs/installation.md) 与 [运行说明](docs/running.md)。
+本分支的默认配置运行 **MaC v3-lanes**。本分支包含共用的 ReAct、独立 no-tool 和 v3-lanes。使用 `protocol/model.json` 中的 Qwen3.5-9B Instruct 设置，按需修改本地服务地址。将名为 `Omni3D-Bench` 和 `OSI-Bench` 的数据目录放在工作目录的 `data/` 下。先配置依赖和工具服务，见 [安装说明](docs/installation.md) 与 [运行说明](docs/running.md)。
 
 ```bash
 python protocol/prepare.py omni3d --out work_dir/configs
