@@ -152,7 +152,7 @@ def validate_action(raw, step, instruction, option_labels=None):
     if len(re.findall(r'\*\*Tool[ _]Call\*\*', raw, re.I)) != 1:
         raise ValueError('Exactly one Tool Call section is required')
     body = re.split(r'\*\*Tool[ _]Call\*\*',raw,flags=re.I)[-1].lstrip(': \n\t')
-    if body.startswith('```') and (body.count('```')!=2 or not body.rstrip().endswith('```')):
+    if '```' in body and (not body.startswith('```') or body.count('```')!=2 or not body.rstrip().endswith('```')):
         raise ValueError('Use a single complete JSON block with no extra action')
     parsed = ReactResponseValidator.validate(raw, step)
     clean = LLMResponseValidator._strip_thinking(raw) or raw

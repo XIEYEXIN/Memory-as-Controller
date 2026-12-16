@@ -66,7 +66,7 @@ async def init_node(state: AgentState, config: RunnableConfig) -> Dict[str, Any]
 
     # 2. Inject per-sample objects via cloudpickle temp file
     ref_images = cfg.get("ref_images", []) or []
-    injection_code = _build_injection_code(
+    injection_file, injection_code = _build_injection_code(
         feedback_module=feedback_module,
         vlm_module=vlm_module,
         input_images=input_images,
@@ -75,7 +75,7 @@ async def init_node(state: AgentState, config: RunnableConfig) -> Dict[str, Any]
         tools_module=tools_module,
         ref_images=ref_images,
     )
-    km.set_injection_code(injection_code)
+    km.set_injection_code(injection_code, injection_file)
     result = await km.execute(injection_code, timeout=300)
     if result.error:
         raise RuntimeError(f"Object injection failed: {result.error}")
@@ -299,7 +299,7 @@ def _build_injection_code(
     metadata_obj,
     tools_module,
     ref_images=None,
-) -> str:
+) -> tuple:
     """Serialize objects to a temp file and return code to load them in the kernel.
 
     The injection is split into three phases to avoid a subtle bug where
@@ -344,9 +344,10 @@ def _build_injection_code(
         objects["RefImages"] = list(ref_images)
 
     # Write to a temp file the kernel can read
-    fd, pkl_path = tempfile.mkstemp(prefix="spatial_agent_inject_", suffix=".pkl")
-    with os.fdopen(fd, "wb") as f:
-        cloudpickle.dump(objects, f)
+    injection_file = tempfile.NamedTemporaryFile(prefix="spatial_agent_inject_", suffix=".pkl")
+    cloudpickle.dump(objects, injection_file)
+    injection_file.flush()
+    pkl_path = injection_file.name
 
     safe_path = pkl_path.replace("\\", "\\\\")
     tool_names = list(ToolsModule.TOOL_NAMES)
@@ -369,7 +370,7 @@ def _build_injection_code(
         input_images_load = 'InputImages  = _injected["InputImages"]'
         input_images_log_names = "InputImages"
 
-    return f"""
+    return injection_file, f"""
 import time as _time
 _t0 = _time.monotonic()
 def _elapsed():

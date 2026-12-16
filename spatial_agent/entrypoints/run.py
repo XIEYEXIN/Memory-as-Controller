@@ -50,9 +50,41 @@ def parse_args():
     return parser.parse_args()
 
 
+class ServiceUnavailable(RuntimeError):
+    """Stopped at a question boundary. No request was sent for this question."""
+
+
+def check_paired_services(config):
+    """Enabled only for dedicated local services, with one sample in flight."""
+    tool = os.getenv("SPATIAL_PAIRED_TOOL_URL")
+    if not tool:
+        return
+    import urllib.request
+    client = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    model = config.llm_base_url.rstrip("/").removesuffix("/v1")
+    try:
+        with client.open(model + "/health", timeout=10) as response:
+            if response.status != 200:
+                raise ValueError("model unavailable")
+        if config.controller_mode != "notool":
+            with client.open(tool + "/health", timeout=10) as response:
+                health = json.load(response)
+            if health.get("status") != "ok" or set(health.get("tools", [])) != {"spatial_SAM3", "spatial_Reconstruct"}:
+                raise ValueError("incomplete tool service")
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        raise ServiceUnavailable(str(exc)) from exc
+
+
 async def worker(workflow, benchmark, sample, predictions, pred_file, semaphore, lock):
     """Process a single sample."""
     async with semaphore:
+        if getattr(workflow, "_services_unavailable", False):
+            raise ServiceUnavailable("Service interruption")
+        try:
+            check_paired_services(workflow.config)
+        except ServiceUnavailable:
+            workflow._services_unavailable = True
+            raise
         sid = sample.sample_id
         run_result = None
         try:
@@ -313,6 +345,8 @@ async def main():
         # an empty answer. The original cohort remains frozen and visible.
         completed = {str(sid) for sid in all_preds}
         missing = [str(s.sample_id) for s in benchmark.data if str(s.sample_id) not in completed]
+        # Preserve native reports for submitted answers. Paired comparisons use
+        # a per-question mean on the full cohort, including terminal failures.
         with open(os.path.join(config.work_dir, 'completion_status.json'), 'w') as handle:
             json.dump(dict(complete=not missing, committed=len(completed),
                            cohort_size=len(benchmark.data), unscored_sample_ids=missing), handle, indent=2)
@@ -320,18 +354,35 @@ async def main():
         submitted_benchmark.data = [s for s in benchmark.data if str(s.sample_id) in completed]
         if submitted_benchmark.data:
             submitted_benchmark.evaluate(all_preds, output_dir=config.work_dir)
+        if config.spatial_protocol == "v3-lanes" and config.benchmark in ("vsibench_unbiased", "omni3d", "osibench"):
+            by_id = {str(k): v for k, v in all_preds.items()}
+            scores = [benchmark.evaluate_single(s, by_id[str(s.sample_id)]) for s in submitted_benchmark.data]
+            terminals = set()
+            if missing:
+                with open(os.path.join(config.work_dir, 'unscored.jsonl')) as terminal:
+                    terminals = {str(r["sample_id"]) for r in map(json.loads, terminal)
+                                 if r["status"] in ("context_exhausted_unscored", "invalid_recovery_unscored", "fresh_failed_unscored")}
+            if set(missing) != terminals:
+                raise RuntimeError("Some missing questions have no terminal record")
+            with open(os.path.join(config.work_dir, "paired_metrics.json"), "w") as handle:
+                json.dump(dict(metric="mean_per_question", total=len(benchmark.data),
+                               submitted=len(scores), terminal_failures=len(missing),
+                               score_sum=sum(scores), mean=sum(scores)/len(benchmark.data)), handle, indent=2)
         if missing:
             print(f'INCOMPLETE: {len(missing)} unsubmitted samples remain unscored; see completion_status.json')
     else:
         benchmark.evaluate(all_preds, output_dir=config.work_dir)
 
-    if config.controller_mode == "notool":
-        await workflow.llm_client.close()
-    else:
-        workflow.shutdown()
+    await workflow.llm_client.close()
+    if hasattr(workflow, "_kernel_pool"):
+        await workflow._kernel_pool.shutdown_all()
 
     print(f"\nResults saved to: {config.work_dir}")
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(main())
+    except ServiceUnavailable as exc:
+        print(f"[Service] Paused before next question: {exc}", flush=True)
+        raise SystemExit(75)
