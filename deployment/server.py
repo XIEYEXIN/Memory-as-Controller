@@ -43,8 +43,9 @@ def infer(req):
     note('start',name,req['id'])
     result=obj.call(args)
     torch.cuda.synchronize()
-    if 'error' in result and any(x in str(result['error']).lower() for x in ('cuda','out of memory','cublas','device-side')):
-        raise RuntimeError('GPU error for '+name)
+    if result.get('error'):
+        # Keep failures distinct from empty detections. Do not forward a traceback.
+        result = {'error': str(result['error']).split('Traceback (most recent call last)')[0].strip()[:500]}
     note('finish',name,req['id'],round(time.monotonic()-start,3),'sec',round(torch.cuda.max_memory_allocated()/2**20),'MiB peak','error' if 'error' in result else 'ok')
     return result
 def deadline():
@@ -61,7 +62,10 @@ class Handler(socketserver.StreamRequestHandler):
             answer={'result':infer(req),'sha256':digest}
         except Exception as e:
             note('RPC failed',type(e).__name__,str(e)[:90])
-            answer={'fault':type(e).__name__,'sha256':digest}
+            if isinstance(e, torch.cuda.OutOfMemoryError) or 'cuda out of memory' in str(e).lower():
+                answer={'result':{'error':'CUDA out of memory during tool execution'},'sha256':digest}
+            else:
+                answer={'fault':type(e).__name__,'sha256':digest}
         finally:timer.cancel()
         self.wfile.write((json.dumps(answer)+'\n').encode())
 class Server(socketserver.UnixStreamServer):

@@ -109,8 +109,8 @@ class Stop(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(answer['args']['answer'],'B')
             self.assertEqual(review,{'gap':CHECK})
             self.assertEqual(len(self.stage('gap_tool')),1)
-            self.assertEqual(len(self.stage('evidence')),1+(n is None))
-            self.assertEqual(len(self.stage('consistency')),1+(g is None))
+            self.assertEqual(len(self.stage('evidence')),1)
+            self.assertEqual(len(self.stage('consistency')),1)
 
     async def test_invalid_output_or_budget(self):
         bad_calls=[dict(tool='ReturnAnswer',args={'answer':'B'}),[TOOL],dict(tool='ocr',args={}),
@@ -124,10 +124,11 @@ class Stop(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.stage('answer_gap'))
         self.wire.logits.assert_not_awaited()
 
-    async def test_bad_gap_retries_and_null(self):
+    async def test_bad_gap_once_and_null(self):
         self.setup_selector(checks=[dict(CHECK,tool='unknown'),dict(ALLOW,tool='ocr')])
         action,review = await self.choose([A])
         self.assertEqual(review,dict(gap=None))
+        self.assertEqual(len(self.stage('answer_gap')),1)
         self.assertEqual(action['args']['answer'],'A')
         self.assertFalse(self.stage('gap_tool'))
 

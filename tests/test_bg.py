@@ -144,7 +144,7 @@ class BG(unittest.IsolatedAsyncioTestCase):
     async def test_n_missing_and_no_forced_submission_from_n(self):
         a,_=await self.run_pool([OCR],1)
         self.assertEqual(a['args']['answer'],'B')
-        self.assertEqual(self.stages[-3:],['joint_evidence','joint_evidence','answer_gap'])
+        self.assertEqual(self.stages[-2:],['joint_evidence','answer_gap'])
 
     async def test_tool_prior_used_only_for_eligible(self):
         self.levels=[3,2]

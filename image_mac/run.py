@@ -16,7 +16,7 @@ from runner.runner import make_options, evaluate_answer, extract_answer
 from runner.task_instructions import get_task_instruction
 from . import prompts, ordered, react_json, joint_n, bg
 from .review_history import execution_status
-from .controller import ANSWER, MAC_MODES, Selector, feedback_history
+from .controller import InvalidAction, ANSWER, MAC_MODES, Selector, feedback_history
 from .data import REVISION,SPLITS,rows,metadata,verified,EXTERNAL
 from .wire import Wire,canonical,stable_seed
 
@@ -89,10 +89,13 @@ class ImageAgent(MultimodalAgent):
                 messages.append(dict(role=msg['role'],content=content))
             else:messages.append(msg)
         self.wire.mm_kwargs=mm_kwargs
-        step=sum(m['role']=='tool' for m in history)
+        # The same action budget as MultimodalAgent.act, including failures
+        # without a tool id. Do not count evaluator comments or image messages.
+        step=sum(m['role']=='tool' for m in history)+sum(
+            m.get('role')=='user' and isinstance(m.get('content'),str)
+            and m['content'].startswith((REACT_FAILURE,react_json.INVALID,'Action failed: '))
+            for m in history[1:])
         self.turn+=1
-        if self.mode=='react':
-            step += sum(m.get('role') == 'user' and m.get('content') in (REACT_FAILURE, react_json.INVALID) for m in history)
         if step == 0:
             self.original = messages[1]
             self.original_mm_kwargs = mm_kwargs.copy()
@@ -109,16 +112,21 @@ class ImageAgent(MultimodalAgent):
             if end == 'length':
                 self.wire.emit('react_truncated', step=step, feedback=REACT_FAILURE, executed=False)
                 return dict(retry_feedback=REACT_FAILURE)
-            if end not in ('stop','tool_calls'):
-                raise ValueError(f'Incomplete ReAct reply: {end}')
             try:
+                if end not in ('stop','tool_calls'):
+                    raise ValueError(f'Incomplete ReAct reply: {end}')
                 reply = react_json.parse_reply(msg,tools,self.letters,step)
-            except (ValueError, RecursionError) as exc:
+            except (ValueError, TypeError, AttributeError, RecursionError) as exc:
                 self.wire.emit('react_invalid',step=step,error=str(exc)[:180],executed=False)
-                return dict(retry_feedback=react_json.INVALID)
+                return dict(retry_feedback=react_json.INVALID+' '+str(exc)[:240])
             self.wire.emit('react_action',functions=[t['function'] for t in reply['tool_calls']])
             return reply
-        call,review=await self.selector.choose(history,messages,tools,step,self.max_iterations-step)
+        try:
+            call,review=await self.selector.choose(history,messages,tools,step,self.max_iterations-step)
+        except InvalidAction as exc:
+            feedback=f'Action failed: {exc}. No tool was executed. Choose the next action.'
+            self.wire.emit('failed_step',step=step,feedback=feedback,executed=False)
+            return dict(retry_feedback=feedback)
         self.wire.emit('selected',step=step,call=call,grades=review)
         if call['tool']==ANSWER:
             return dict(answer='Answer: '+call['args']['answer'],tool_calls=[])
@@ -127,7 +135,15 @@ class ImageAgent(MultimodalAgent):
         self.selected.append((functions[-1]['id'],review))
         return dict(answer=self.selector.selected_text,tool_calls=functions)
     def _call_tool(self,tool_name,arguments):
-        result=super()._call_tool(tool_name,arguments)
+        # Dispatch selected actions exactly once. The actual tool validates
+        # required arguments. Transport failures also become ordinary feedback.
+        from tool.gpu_client import ToolInfrastructureError
+        try:
+            result=super()._call_tool(tool_name,arguments)
+        except ToolInfrastructureError as exc:
+            result={'error':str(exc)[:300]}
+        if isinstance(result,str) and not execution_status(result)['success']:
+            result={'error':result.split('Traceback:')[0].strip()[:500]}
         if self.mode in MAC_MODES:
             self.selector.statuses.append(execution_status(result))
         if isinstance(result,dict):
@@ -180,6 +196,9 @@ async def run(args):
         parser='qwen3_coder_client' if args.client_parser else 'server',
         temperature=[0,1] if args.mode in MAC_MODES else 0.1,budget=10000,thinking=False)
     protocol['vision']=image_protocol(args.model)
+    protocol.update(failure_policy='single-attempt-v1',review_attempts=1,fresh_attempts=1)
+    if args.mode!='notool':
+        protocol.update(on_length='failed_step_feedback',on_limit='fresh_with_notool_seed')
     if args.mode!='notool':
         protocol['profile'] += '/schema-last'
     if args.mode in MAC_MODES:
@@ -219,6 +238,22 @@ async def run(args):
         samples=samples[:args.limit]
     if args.mode in MAC_MODES:
         protocol['rendered_questions_sha256']=hashlib.sha256(canonical([question(r) for r in samples]).encode()).hexdigest()
+    prior=getattr(args,'prior',None)
+    if prior is not None:
+        # Preserve immutable, separately reported legacy records. Never replay
+        # questions already attempted by a different version of the harness.
+        old=json.loads((prior/'protocol.json').read_text())
+        for key in ('model','benchmark','decode_seed','dataset_sha256','mode','tools','vision','max_iterations'):
+            if protocol[key]!=old[key]:raise ValueError(f'Prior run mismatch: {key}')
+        if [s['idx'] for s in samples]!=old['cohort']:raise ValueError('Prior cohort mismatch')
+        finished=[str(json.loads(f.read_text())['sample_id']) for pattern in
+                  ('sample-*.json','unscored-*.json') for f in prior.glob(pattern)]
+        if len(set(finished))!=len(finished) or not set(finished)<=set(map(str,old['cohort'])):
+            raise ValueError('Invalid prior terminal IDs')
+        if any(f.name[6:-9] not in finished for f in prior.glob('trace-*.jsonl.gz')):
+            raise ValueError('Unresolved prior trace, refusing automatic replay')
+        protocol.update(prior_code=old['code_sha256'],excluded_prior_ids=sorted(finished))
+        samples=[s for s in samples if str(s['idx']) not in finished]
     protocol['cohort']=[s['idx'] for s in samples]
     out=args.out.resolve()
     if args.limit is not None and args.limit<1:raise ValueError('limit must be positive')
@@ -245,6 +280,8 @@ async def run(args):
         for row in samples:
             sid=str(row['idx'])
             if sid in done:continue
+            if (out/f'trace-{sid}.jsonl.gz').exists():
+                raise RuntimeError(f'Unfinished trace {sid}: refusing to repeat requests automatically')
             imgs=[args.data/'images'/args.bench/'images'/p for p in row['images']]
             if not all(verified(f,files[f.relative_to(args.data).as_posix()]) for f in imgs):raise FileNotFoundError(f'Missing image for {sid}; run image_mac.data --images')
             agent.turn=0;agent.selected=[];agent.sample=args.bench+':'+sid
@@ -259,41 +296,38 @@ async def run(args):
                     agent.selector=Selector(wire,args.mode,args.seed,agent.sample,
                                             ordered.without_format(q),agent.letters,qa)
                 try:
-                    result=await agent.act(q,images=list(map(str,imgs)),return_history=True,verbose=False,task_metadata={'dataset_id':sid})
-                    answer=result['response'];forced=False
-                    if not result['success']:
-                        individual_failure = (
-                            answer in ('Error calling LLM: No valid recovery action', 'Error calling LLM: Incomplete no-tool reply: length')
-                            or re.fullmatch(r'Error calling LLM: Image size \(\d+ pixels\) exceeds limit of \d+ pixels, could be decompression bomb DOS attack\.', answer)
-                            or re.fullmatch(r'Error calling LLM: [a-z_]+: context exhausted \(\d+ input tokens\)', answer)
-                            or re.fullmatch(r'Error calling LLM: absolute aspect ratio must be smaller than [0-9.]+, got [0-9.]+', answer)
-                        )
-                        if individual_failure:
-                            failed = out / f'unscored-{sid}.json'
-                            tmp = failed.with_suffix('.tmp')
-                            tmp.write_text(json.dumps(dict(sample_id=sid, termination=answer, action_rounds=0 if args.mode=='notool' else agent.turn)))
-                            tmp.replace(failed)
-                            continue
-                        if not answer.startswith('Maximum action iterations'):raise RuntimeError(answer)
-                        if args.mode=='react':
-                            last,end=await agent.fresh_no_tool()
-                            if end != 'stop' or not last.get('content'):
-                                if end != 'length':
+                    forced=False
+                    agent.original=None
+                    reason=None
+                    try:
+                        result=await agent.act(q,images=list(map(str,imgs)),return_history=True,verbose=False,task_metadata={'dataset_id':sid})
+                        answer=result['response']
+                        if not result['success']:
+                            reason=answer[:400]
+                    except (RuntimeError,ValueError,OSError,TimeoutError) as exc:
+                        reason=f'{type(exc).__name__}: {str(exc)[:300]}'
+                    if reason:
+                        forced=args.mode!='notool' and agent.original is not None
+                        wire.emit('terminal_failure',reason=reason,forced=forced)
+                        error=reason
+                        if forced:
+                            try:
+                                last,end=await agent.fresh_no_tool()
+                                if end!='stop' or not (last.get('content') or '').strip():
                                     raise ValueError(f'Incomplete no-tool reply: {end}')
-                                failed=out/f'unscored-{sid}.json'
-                                tmp=failed.with_suffix('.tmp')
-                                tmp.write_text(json.dumps(dict(sample_id=sid, termination='Incomplete no-tool reply: length',
-                                                               action_rounds=agent.turn, forced=True)))
-                                tmp.replace(failed)
-                                continue
-                            answer=last['content']
-                            forced=True
-                        else:
-                            wire.mm_kwargs=agent.original_mm_kwargs
-                            last,end=await wire.generation([dict(role='system',content=prompts.FRESH),agent.original],0.1,
-                                stable_seed(args.seed,agent.sample,'fresh'),10000,'fresh')
-                            if end!='stop' or not last.get('content'):raise ValueError('Incomplete fresh answer')
-                            answer=last['content'];forced=True
+                                answer=last['content']
+                                error=None
+                            except Exception as exc:
+                                error=str(exc)[:300] or type(exc).__name__
+                        if error:
+                            wire.emit('no_answer',error=error,forced=forced)
+                            failed=out/f'unscored-{sid}.json'
+                            tmp=failed.with_suffix('.tmp')
+                            tmp.write_text(json.dumps(dict(sample_id=sid,termination=error,
+                                action_rounds=0 if args.mode=='notool' else agent.turn,forced=forced)))
+                            tmp.replace(failed)
+                            print(f'{args.bench} {args.mode} {sid} unscored: {error}',flush=True)
+                            continue
                     prediction=extract_answer(answer)
                     record=dict(sample_id=sid,answer=prediction,score=evaluate_answer(prediction,row['answer'],row['type'],row['choices']),
                                 action_rounds=0 if args.mode=='notool' else agent.turn,forced=forced,termination='fresh' if forced else 'answer')
@@ -308,6 +342,7 @@ async def run(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--prior',type=Path,help='Exclude terminal IDs from a frozen earlier protocol')
     p.add_argument('--schema-last', action='store_true', help=argparse.SUPPRESS)  # old launchers, now always on
     p.add_argument('--full-split',action='store_true',help='Use all original Zoom or MME rows instead of the frozen 100')
     p.add_argument('--bench',choices=SPLITS,required=True)

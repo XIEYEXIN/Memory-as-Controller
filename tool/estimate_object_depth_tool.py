@@ -74,7 +74,9 @@ class EstimateObjectDepthTool(BasicTool):
                 localize_data = localize_result
             
             # Check if object was found
-            if "error" in localize_data or len(localize_data.get("regions", [])) == 0:
+            if localize_data.get("error"):
+                return {"error": "Localization failed: " + str(localize_data["error"])[:400]}
+            if len(localize_data.get("regions", [])) == 0:
                 return {
                     "error": "Object not found"
                 }

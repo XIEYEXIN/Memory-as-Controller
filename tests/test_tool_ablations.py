@@ -95,15 +95,16 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sel.selected_text,ok[0]['content'])
         self.assertIn('unavailable image ID',str(self.pool['checks']))
 
-    async def test_program_empty_and_rejected_recovery(self):
+    async def test_program_empty_and_dispatch_recovery(self):
         bad=proposal('crop',image='img_0',bbox_2d=[0,1,1,0])
         result=await self.simulate('v3-program-g',[bad]+[SKIP]*5+[ANSWER])
         self.assertEqual(result[0]['tool'],'ReturnAnswer')
         self.assertEqual(self.pool['recovery'],'no_legal_candidates')
         self.assertIn('bbox_2d',str(self.requests[-1]))
         self.wire.logits.assert_not_awaited()
-        with self.assertRaisesRegex(ValueError,'No valid recovery'):
-            await self.simulate('v3-program-g',[bad]+[SKIP]*5+[bad])
+        chosen,review=await self.simulate('v3-program-g',[bad]+[SKIP]*5+[bad])
+        self.assertEqual(chosen['tool'],'crop')
+        self.assertIsNone(review)
         self.assertEqual(len(self.requests),7)
 
     async def test_joint_is_tool_only_and_uses_ids(self):
@@ -120,14 +121,13 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('Plan for',str(query))
         self.assertNotIn('ReturnAnswer',str(query))
 
-    async def test_joint_partial_retry_and_missing_axis(self):
+    async def test_joint_partial_once_and_missing_axis(self):
         a=proposal('ocr',image='img_0')
         b=proposal('calculator',expression='1+2')
         await self.simulate('v3-joint-n',[a,b]+[SKIP]*4,
             batches=[batch(item(1,2),item(0,1),item(0,3)),batch(item(1,0))])
         requests=[json.loads(m[1]['content']) for stage,m in self.requests if stage=='joint_evidence']
-        self.assertEqual(len(requests),2)
-        self.assertEqual(requests[1]['candidates'],requests[0]['candidates'][:1])
+        self.assertEqual(len(requests),1)
         self.assertEqual(self.counts['consistency'],2)
         self.assertIsNone(self.pool['grades'][0]['evidence'])
         self.assertEqual(self.pool['grades'][1]['evidence']['level'],2)
@@ -139,10 +139,9 @@ class Tools(unittest.IsolatedAsyncioTestCase):
         a=proposal('ocr',image='img_0')
         await self.simulate('v3-joint-n',[a]+[SKIP]*5+[ANSWER],scores={'consistency':-1},
             batches=[(batch(item(0,3))[0],'length'),batch(item(0,0))])
-        self.assertEqual(self.counts,dict(native_planner=7,joint_evidence=2,consistency=1))
-        self.assertEqual(self.pool['combined'],[-3])
-        self.assertEqual(self.pool['recovery'],'all_applicable_negative')
-        self.assertIn('Revise the next action',str(self.requests[-1]))
+        self.assertEqual(self.counts,dict(native_planner=6,joint_evidence=1,consistency=1))
+        self.assertEqual(self.pool['combined'],[-.75])
+        self.assertIsNone(self.pool['recovery'])
 
     async def test_joint_visual_content_and_independent_review(self):
         view=ReviewHistory(information=[dict(step=1,observation='Generated img_1',attachments=[1])],

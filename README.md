@@ -1,5 +1,11 @@
 # MuSEAgent · Memory as Controller
 
+## 单次请求与失败反馈
+
+ReAct 和全部 MaC 版本共用 20 次动作预算。不同候选和一次策略恢复依旧保留。候选筛选仅作用于普通候选池，恢复动作 R 直接交给工具，允许重复。缺参由工具校验。工具显存不足等执行错误消耗当前步，传回下一轮 Planner 和 G，不自动重试。N 与 S 仅读取成功的观察。无法解析的动作扣一次预算并反馈，无虚构工具记录。每个评估请求只调用一次，缺分保留为空。
+
+达到上限或执行无法继续时，用原题、原图和独立 no-tool 相同的种子与温度请求一次。兜底失败记为未提交，计入分母，继续下一题。独立 no-tool 不再兜底。新协议单独保存，旧协议已完成题不自动重跑。
+
 [历史成绩](docs/evaluation/seeds.md) · [基准与数据](docs/evaluation/README.md) · [配对诊断](docs/diagnosis/README.md) · [轨迹复核](docs/diagnosis/cases.md) · [历史研究分析](docs/analysis/README.md)
 
 分支 `image/museagent` 使用 [MuSEAgent](https://arxiv.org/abs/2603.27813) 的图像工具、图片编号和执行循环。八个入口共用 Qwen3.5-9B Instruct、题单和解码种子。历史结果来自旧协议，不用于表示本次消融的表现。
@@ -50,9 +56,9 @@ system 使用 FRESH，user 包含原始图片、图片编号、问题、选项�
 2. **提案**　每次只使用已经执行的历史。本轮已入池候选另列为未执行动作。跳过方向和短评不改变实际工具步数。
 3. **解析与过滤**　无工具的回复从末尾 `Answer: A` 等取选项，内部表示为 `ReturnAnswer`。检查工具名、参数 JSON Schema、组大小与选项范围。多个原生函数合成一个 `ToolGroup`，禁止组中混入 ReturnAnswer。按解析后整项相等去重，组内顺序有影响。消融 2 在提案结束后额外检查历史重复与执行前提，排除整项后不补采。
 4. **同前缀重算基础分**　多候选时，在相同图文消息后接 ACTION、函数说明和 BASE。逐候选将规范 JSON 作为未结束的 assistant 尾部，用 `prompt_logprobs` 一次读取该动作各位置真实 token 的条件 logprob。核验切分边界、前缀 token 完全一致、数值有限。取后缀均值，排除解释、补提方向和其余候选。K 个候选发 K 条评分请求，单候选令 z=0 并照常评审。
-5. **评审**　v3-lanes、v3-fixed 对每项工具分别请求 N 和 G。v3-program-g 只对通过程序校验的工具逐项请求 N。v3-joint-n 一次向 N 提交所有工具，模型 G 仍逐项请求。每个工具组共用一份评价。以上四种方法对每个答案单独请求 S。v3-stop 沿用逐项 N/G，答案走缺口检查。每个评审项最多两次，失败记 null。评审并发上限 2。
-6. **初选、恢复、执行**　按下式排序。如果触发恢复，给原生模型本轮候选、评审与校验错误，T=0.5 只重提一次。合法 R 直接执行，不和旧候选比较、不重评、不递归。无有效 R 记失败。只执行最后选中的动作。下一轮仅在最近两组已选工具的实际反馈后临时附对应短评。恢复组占一个位置且无短评。
-7. **预算**　环境最多 20 个工具步，一次组调用消耗组内函数数目。记录的动作轮数按一次提交的一组调用或一次终答计 1。MaC 耗尽工具预算才以 FRESH 和初始用户消息另答，标记 forced。恢复终答计正常提交。网络或服务故障应从断点恢复，题级错误保留在分母。
+5. **评审**　v3-lanes、v3-fixed 对每项工具分别请求 N 和 G。v3-program-g 只对通过程序校验的工具逐项请求 N。v3-joint-n 一次向 N 提交所有工具，模型 G 仍逐项请求。每个工具组共用一份评价。以上四种方法对每个答案单独请求 S。v3-stop 沿用逐项 N/G，答案走缺口检查。每个评审项只请求一次，失败记 null。评审并发上限 2。
+6. **初选、恢复、执行**　按下式排序。如果触发恢复，给原生模型本轮候选、评审与校验错误，T=0.5 只重提一次。合法 R 直接执行，不和旧候选比较、不重评、不递归。无法执行的 R 占一轮并写回错误。只执行最后选中的动作。下一轮仅在最近两组已选工具的实际反馈后临时附对应短评。恢复组占一个位置且无短评。
+7. **预算**　环境最多 20 个工具步，一次组调用消耗组内函数数目。记录的动作轮数按一次提交的一组调用或一次终答计 1。ReAct 和 MaC 达到上限或无法继续时用 FRESH 和初始用户消息另答一次，标记 forced。恢复终答计正常提交。兜底失败保留在分母，跳过该题。
 
 ### 决策函数
 
@@ -70,7 +76,7 @@ $$
 i^*=\arg\max_i(z_i+2F_i).
 $$
 
-**消融 2** 对工具执行额外的程序校验。成功调用和明确的非瞬时失败均不能原样重复。唯一一次完全匹配发生在上一组且明确为瞬时故障时允许重试一次。任一子调用不合格即拒绝整组，拒绝原因提供给恢复请求。校验通过的工具得分为 $z_i+2N_i$。恢复工具也经过校验。模型不收到 G 请求。
+**消融 2** 对工具执行额外的程序校验。成功调用和明确的非瞬时失败均不能原样重复。唯一一次完全匹配发生在上一组且明确为瞬时故障时允许 Planner 再次主动提出该项。任一子调用不合格即拒绝整组，拒绝原因提供给恢复请求。校验通过的工具得分为 $z_i+2N_i$。程序 G 只筛普通池。恢复工具直接交给执行器。模型不收到 G 请求。
 
 **消融 3** 把 N 的等级 $l_i\in\{0,1,2,3\}$ 映射为 $N_i=(2l_i-3)/3$，保留原模型 G。工具的排序分为
 
@@ -92,7 +98,7 @@ $$
 
 - [控制器](image_mac/controller.py) · [完整提示词常量](image_mac/prompts.py) · [请求、随机种子和 logprob](image_mac/wire.py) · [运行入口及四组示例](image_mac/run.py) · [工具及图像历史](agent/mm_agent.py) · [题单与摘要](protocol/)
 - [原作者数据](https://huggingface.co/datasets/ShijianW01/MuSEAgent-Eval) 中 VStar、HR_Bench 跑完整 evaluation，Zoom_Bench、MME_RealWorld_Lite 默认固定抽取 100 题，`--full-split` 可改为全量。其余 6 个基准各 100 题。四组示例选自同一基准的 exploration，检查图片摘要与题干，保留单一匹配的正确选项。前三项消融展示 HR-Bench 的四组独立提示示例。v3-stop 不加载参考问答。评测题面和权重保留在本地。
-- 解码 seed 与抽样 seed 分开。请求种子取 `SHA256(canonical([seed,...parts]))` 的前 4 字节大端无符号整数。题标识为 `bench:idx`，步号从 0 起。提案追加 `step,"proposal",i`（恢复 i=6），独立评审追加 `step,"normal",i,axis,attempt`，联合 N 追加 `step,"normal","joint_evidence",attempt`，缺口复核追加 `step,"normal",i,"answer_gap",attempt`，强制补查提案追加 `step,"gap_tool"`，补查评审追加 `step,"gap_tool",0,axis,attempt`，ReAct 追加 `step,"react"`，直接回答或兜底只追加 `"notool"` 或 `"fresh"`。T=0 首提用贪心，正温度请求按种子采样。
+- 解码 seed 与抽样 seed 分开。请求种子取 `SHA256(canonical([seed,...parts]))` 的前 4 字节大端无符号整数。题标识为 `bench:idx`，步号从 0 起。提案追加 `step,"proposal",i`（恢复 i=6），独立评审追加 `step,"normal",i,axis,attempt`，联合 N 追加 `step,"normal","joint_evidence",attempt`，缺口复核追加 `step,"normal",i,"answer_gap",attempt`，强制补查提案追加 `step,"gap_tool"`，补查评审追加 `step,"gap_tool",0,axis,attempt`，ReAct 追加 `step,"react"`，直接回答与兜底都只追加 `"notool"`，评审 attempt 固定为 0。T=0 首提用贪心，正温度请求按种子采样。
 - 主回复及恢复上限 10,000 tokens，N/G/S 为 4,096，T=0.1。`enable_thinking=false`。请求预算实际为 `min(上限,65536−256−输入长度)`，可用空间小于 1,024 就报错。带工具的请求走 `tool_choice=auto`，`logit_bias={147926:-100,151478:-100,30543:-100}`。模型聊天模板由服务端渲染。
 
 

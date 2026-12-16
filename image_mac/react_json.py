@@ -68,7 +68,7 @@ def parse_reply(message, tools, letters, step):
     obj = json.loads(line, object_pairs_hook=unique_fields)
     schemas = {t['function']['name']:t['function'] for t in tools}
     try:
-        action = parse_action(canonical(obj), schemas, letters)
+        action = parse_action(canonical(obj), schemas, letters, dispatch=True)
     except jsonschema.ValidationError as exc:
         raise ValueError('Arguments do not match the tool contract') from exc
     name, args = action['tool'], action['args']

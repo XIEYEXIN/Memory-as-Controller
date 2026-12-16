@@ -58,21 +58,20 @@ async def review(selector,call,schemas,view,step,remaining,index,*,rubric=RUBRIC
                 dict(role='user',content=view.evidence_content(state))]
     schema = review_format(schemas)
     async with selector.limit:
-        for attempt in range(2):
-            seed = stable_seed(selector.seed,selector.qid,step,'normal',index,'answer_gap',attempt)
-            try:
-                msg,end = await selector.wire.generation(messages,.1,seed,4096,'answer_gap',schema=schema)
-                if end != 'stop':
-                    raise ValueError(f'Incomplete gap review: {end}')
-                row = json.loads(msg['content'])
-                jsonschema.validate(row,schema['json_schema']['schema'])
-                if row['check'] != (row['gap'] is not None) or row['check'] != (row['tool'] is not None):
-                    raise ValueError('Only a requested check must include both gap and tool')
-                prompts.check_sentences(dict(evaluation=row['evaluation'],suggestion=row['gap'] or row['evaluation']))
-                return dict(gap=row)
-            except (ValueError,KeyError,TypeError,jsonschema.ValidationError) as exc:
-                selector.wire.emit('invalid_review',axis='answer_gap',index=index,attempt=attempt+1,
-                                   error=str(exc)[:300])
+        seed = stable_seed(selector.seed,selector.qid,step,'normal',index,'answer_gap',0)
+        try:
+            msg,end = await selector.wire.generation(messages,.1,seed,4096,'answer_gap',schema=schema)
+            if end != 'stop':
+                raise ValueError(f'Incomplete gap review: {end}')
+            row = json.loads(msg['content'])
+            jsonschema.validate(row,schema['json_schema']['schema'])
+            if row['check'] != (row['gap'] is not None) or row['check'] != (row['tool'] is not None):
+                raise ValueError('Only a requested check must include both gap and tool')
+            prompts.check_sentences(dict(evaluation=row['evaluation'],suggestion=row['gap'] or row['evaluation']))
+            return dict(gap=row)
+        except (ValueError,KeyError,TypeError,jsonschema.ValidationError) as exc:
+            selector.wire.emit('invalid_review',axis='answer_gap',index=index,attempt=1,
+                               error=str(exc)[:300])
     return dict(gap=None)
 
 

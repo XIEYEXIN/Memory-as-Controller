@@ -42,7 +42,7 @@ def _check_arguments(name, args, available):
 
 
 def validate(action, view, schemas):
-    """Called only after native parsing, both for ordinary proposals and for R."""
+    """Candidate filter only. A selected recovery goes through normal execution."""
     if action['tool'] == 'ReturnAnswer':
         return
     calls = action['args']['calls'] if action['tool'] == 'ToolGroup' else [action]

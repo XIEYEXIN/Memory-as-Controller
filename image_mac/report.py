@@ -31,8 +31,8 @@ def summarize(directory):
             raise ValueError(f'Unexpected or duplicate terminal ID {sid}')
         import gzip
         with gzip.open(directory/f'trace-{sid}.jsonl.gz','rt') as f:
-            rounds=sum(json.loads(l)['event'] in ('selected','react_action','react_truncated','react_invalid') for l in f)
-        rows[sid]=dict(score=0,action_rounds=rounds)
+            rounds=sum(json.loads(l)['event'] in ('selected','react_action','react_truncated','react_invalid','failed_step') for l in f)
+        rows[sid]=dict(score=0,action_rounds=row.get('action_rounds',rounds))
     n = len(rows)
     total = sum(row['score'] for row in rows.values())
     rounds = sum(row['action_rounds'] for row in rows.values())

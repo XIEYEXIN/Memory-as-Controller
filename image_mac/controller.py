@@ -13,7 +13,7 @@ from .wire import canonical,stable_seed
 
 MAC_MODES = ('v3-lanes', 'v3-fixed', 'v3-program-g', 'v3-joint-n', 'v3-stop', 'bg-mac')
 ANSWER='ReturnAnswer'
-def parse_action(text,schemas,letters):
+def parse_action(text,schemas,letters,*,dispatch=False):
     text=text.strip()
     wrapped=re.fullmatch(r'<candidate>(.*?)</candidate>',text,re.S)
     if wrapped:text=wrapped[1].strip()
@@ -24,15 +24,15 @@ def parse_action(text,schemas,letters):
         raise ValueError('Expected tool and args')
     name=call['tool']
     if name==ANSWER:
-        if set(call['args'])!={'answer'} or call['args']['answer'] not in letters:
+        if set(call['args'])!={'answer'} or not isinstance(call['args']['answer'],str) or call['args']['answer'] not in letters:
             raise ValueError('Invalid answer option')
     elif not isinstance(name,str) or name not in schemas:
         raise ValueError('Unknown tool')
-    else:
+    elif not dispatch:
         jsonschema.validate(call['args'],schemas[name]['parameters'])
     return call
 
-def native_action(message, schemas, letters, remaining):
+def native_action(message, schemas, letters, remaining, *, dispatch=False):
     tools=message.get('tool_calls') or []
     if not tools:
         text=(message.get('content') or '').strip()
@@ -44,7 +44,7 @@ def native_action(message, schemas, letters, remaining):
     actions=[]
     for item in tools:
         f=item['function']
-        actions.append(parse_action(canonical({'tool':f['name'],'args':json.loads(f['arguments'])}),schemas,letters))
+        actions.append(parse_action(canonical({'tool':f['name'],'args':json.loads(f['arguments'])}),schemas,letters,dispatch=dispatch))
     if len(actions)>1 and any(a['tool']==ANSWER for a in actions):
         raise ValueError('ReturnAnswer must be a standalone action')
     return actions[0] if len(actions)==1 else {'tool':'ToolGroup','args':{'calls':actions}}
@@ -106,6 +106,10 @@ def trigger(calls,grades):
         return 'all_terminal_negative'
     return None
 
+class InvalidAction(ValueError):
+    """One spent action step with no dispatchable tool or answer."""
+
+
 class Selector:
     def __init__(self,wire,version,seed,question_id,question,letters,examples):
         self.selected_text=""
@@ -161,19 +165,18 @@ class Selector:
             content = (view.evidence_content(state) if axis!='consistency'
                        else canonical(state))
             async with self.limit:
-                for attempt in range(2):
-                    try:
-                        schema=p.RESPONSE_FORMAT
-                        fmt=p.FORMAT
-                        msg,finish=await self.wire.generation([dict(role='system',content=rubric+'\n'+fmt),dict(role='user',content=content)],
-                            0.1,stable_seed(self.seed,self.qid,step,phase,index,axis,attempt),4096,axis,schema=schema)
-                        if finish!='stop':raise ValueError(f'Incomplete review: {finish}')
-                        row=json.loads(msg['content'])
-                        jsonschema.validate(row,schema['json_schema']['schema'])
-                        p.check_sentences(row)
-                        return axis,row
-                    except (ValueError,KeyError,TypeError,jsonschema.ValidationError) as exc:
-                        self.wire.emit('invalid_review',axis=axis,phase=phase,index=index,attempt=attempt+1,error=str(exc)[:300])
+                try:
+                    schema=p.RESPONSE_FORMAT
+                    fmt=p.FORMAT
+                    msg,finish=await self.wire.generation([dict(role='system',content=rubric+'\n'+fmt),dict(role='user',content=content)],
+                        0.1,stable_seed(self.seed,self.qid,step,phase,index,axis,0),4096,axis,schema=schema)
+                    if finish!='stop':raise ValueError(f'Incomplete review: {finish}')
+                    row=json.loads(msg['content'])
+                    jsonschema.validate(row,schema['json_schema']['schema'])
+                    p.check_sentences(row)
+                    return axis,row
+                except (ValueError,KeyError,TypeError,jsonschema.ValidationError) as exc:
+                    self.wire.emit('invalid_review',axis=axis,phase=phase,index=index,attempt=1,error=str(exc)[:300])
             return axis,None
         return dict(await asyncio.gather(*(review(a) for a in axes)))
 
@@ -193,7 +196,7 @@ class Selector:
             inp=[*native_context,dict(role='user',content=hint)]
             message,end=await self.wire.generation(inp,temp,stable_seed(self.seed,self.qid,step,'proposal',idx),10000,'native_planner',tools=tools)
             if end not in ('stop','tool_calls'):raise ValueError('Incomplete native proposal: '+end)
-            return native_action(message,schemas,self.letters,remaining),message.get("content") or ""
+            return native_action(message,schemas,self.letters,remaining,dispatch=packet is not None),message.get("content") or ""
 
         for i in range(0 if gated and remaining < 2 else 6):
             family = fixed.FAMILIES.get(i) if self.fixed else None
@@ -213,7 +216,7 @@ class Selector:
                     program_g.validate(candidate,records,schemas)
                 if family:
                     fixed.validate(family,candidate,text)
-            except (ValueError,TypeError,jsonschema.ValidationError) as exc:
+            except (ValueError,TypeError,KeyError,AttributeError,RecursionError,jsonschema.ValidationError) as exc:
                 errors.append(str(exc)[:250])
                 continue
             if candidate in calls:
@@ -268,12 +271,9 @@ class Selector:
             try:
                 repair,text=await native(0.5,6,packet)
                 if repair is None:raise ValueError('Empty recovery action')
-                if self.version == 'v3-program-g':
-                    program_g.validate(repair,records,schemas)
-            except (ValueError,TypeError,jsonschema.ValidationError) as exc:
-                if self.version == 'v3-program-g':
-                    self.wire.emit('invalid_recovery',error=str(exc)[:300])
-                raise ValueError('No valid recovery action') from exc
+            except (ValueError,KeyError,TypeError,AttributeError,RecursionError,jsonschema.ValidationError) as exc:
+                self.wire.emit('invalid_recovery',error=str(exc)[:300])
+                raise InvalidAction(f'Invalid recovery action: {str(exc)[:240]}') from exc
             self.wire.emit('recovery', calls=[repair], selected=0, rescored=False)
             self.selected_text=text
             return repair, None

@@ -1,4 +1,4 @@
-"""One visual N request for all tool candidates, with an ID-checked partial retry."""
+"""One visual N request for all tool candidates, with ID-checked partial results."""
 import json
 from collections import Counter
 
@@ -64,26 +64,25 @@ def _read(text, schema):
 async def review(selector, tools, view, step, remaining, phase, *, rubric=RUBRIC):
     pending = {str(i):action for i,action in tools}
     grades = {i:None for i,_ in tools}
-    for attempt in range(2):
-        if not pending:
-            break
-        candidates = [dict(candidate_id=i,call=action) for i,action in pending.items()]
-        state = dict(question=selector.question,remaining_action_rounds=remaining,candidates=candidates)
-        messages = [dict(role='system',content=rubric),dict(role='user',content=view.evidence_content(state))]
-        schema = response_format(pending)
-        seed = stable_seed(selector.seed,selector.qid,step,phase,'joint_evidence',attempt)
-        try:
-            async with selector.limit:
-                msg,end = await selector.wire.generation(messages,.1,seed,4096,'joint_evidence',schema=schema)
-            if end != 'stop':
-                raise ValueError(f'Incomplete joint review: {end}')
-            valid = _read(msg['content'],schema)
-            for key,row in valid.items():
-                grades[int(key)] = row
-                del pending[key]
-            if pending:
-                raise ValueError('Missing, invalid or ambiguous review')
-        except (ValueError,TypeError,KeyError) as exc:
-            selector.wire.emit('invalid_review',axis='joint_evidence',phase=phase,
-                               candidate_ids=list(pending),attempt=attempt+1,error=str(exc)[:300])
+    if not pending:
+        return grades
+    candidates = [dict(candidate_id=i,call=action) for i,action in pending.items()]
+    state = dict(question=selector.question,remaining_action_rounds=remaining,candidates=candidates)
+    messages = [dict(role='system',content=rubric),dict(role='user',content=view.evidence_content(state))]
+    schema = response_format(pending)
+    seed = stable_seed(selector.seed,selector.qid,step,phase,'joint_evidence',0)
+    try:
+        async with selector.limit:
+            msg,end = await selector.wire.generation(messages,.1,seed,4096,'joint_evidence',schema=schema)
+        if end != 'stop':
+            raise ValueError(f'Incomplete joint review: {end}')
+        valid = _read(msg['content'],schema)
+        for key,row in valid.items():
+            grades[int(key)] = row
+            del pending[key]
+        if pending:
+            raise ValueError('Missing, invalid or ambiguous review')
+    except (ValueError,TypeError,KeyError) as exc:
+        selector.wire.emit('invalid_review',axis='joint_evidence',phase=phase,
+                           candidate_ids=list(pending),attempt=1,error=str(exc)[:300])
     return grades
