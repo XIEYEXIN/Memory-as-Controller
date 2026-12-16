@@ -33,8 +33,8 @@ ReAct 直接执行该动作。两种 MaC 在同一轮收集最多四个不同候
 
 ## MuSEAgent 图像实验
 
-[ReAct](https://github.com/XIEYEXIN/Memory-as-Controller/blob/image/museagent/docs/react/README.md) 和 [v3-lanes](https://github.com/XIEYEXIN/Memory-as-Controller/blob/image/museagent/docs/v3-lanes/README.md) 共用图像工具说明、题图与选项、图像编号、执行历史和反馈。ReAct 每轮提交一个 JSON 动作。MaC 使用原生工具格式，允许多个函数组成一个候选，终答使用单独的选项行。工具组按函数数目消耗预算。
+[ReAct](https://github.com/XIEYEXIN/Memory-as-Controller/blob/image/museagent/docs/react/README.md) 和 [v3-lanes](https://github.com/XIEYEXIN/Memory-as-Controller/blob/image/museagent/docs/v3-lanes/README.md) 共用图像工具说明、题图与选项、图像编号、执行历史和反馈。ReAct 每轮提交一个 JSON 动作。MaC 主方法为 v3-lanes。每轮可生成多个候选，每个候选只能包含一次原生工具调用或单独一行终答，最终只执行一个动作。恢复时同样限一个动作。
 
-普通 v3-lanes 和 v3-fixed 的 N、S 只从成功工具反馈中接收观察和返回图片，初始原图直接给主 Agent。G 接收可用图片编号、执行记录和诊断。N 接收剩余轮次。S 额外接收同一基准中排除评测题目与图片的四组问答示例。
+v3-lanes 和 v3-fixed 的 N、G、S 都接收与主 Agent 相同的初始题图。N、S 另接收全部成功工具的文字和返回图片。G 另接收工具契约、可用图片编号、执行记录和诊断，不接收工具返回的观察。N 接收剩余轮次。S 额外接收同一基准中排除评测题目与图片的四组问答示例。
 
 [消融设置](https://github.com/XIEYEXIN/Memory-as-Controller/blob/image/museagent/docs/ablations/README.md) · [Belief-Gated MaC](https://github.com/XIEYEXIN/Memory-as-Controller/blob/image/museagent/docs/belief-gated/README.md) · [历史结果与基准](https://github.com/XIEYEXIN/Memory-as-Controller/blob/image/museagent/docs/evaluation/README.md) · [劣势轨迹审查](https://github.com/XIEYEXIN/Memory-as-Controller/blob/image/museagent/docs/diagnosis/README.md)
