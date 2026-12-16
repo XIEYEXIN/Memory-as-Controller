@@ -97,7 +97,7 @@ async def score(client, messages, candidates, session):
         ids = (await post(client, '/tokenize', dict(model=client._model, prompt=canonical,
                                                  add_special_tokens=False)))['tokens']
         current = [*context, dict(role='assistant', content=canonical)]
-        if client.config.spatial_protocol == 'v3':
+        if client.config.spatial_protocol in ('v3', 'v3-lanes'):
             images = [part['image_url']['url'] for message in current if isinstance(message['content'], list)
                       for part in message['content'] if part.get('type') == 'image_url']
             hashes = [hashlib.sha256(uri.encode()).hexdigest() for uri in images]

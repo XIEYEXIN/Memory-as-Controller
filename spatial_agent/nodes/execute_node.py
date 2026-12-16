@@ -170,17 +170,12 @@ async def execute_node(state: AgentState, config: RunnableConfig) -> Dict[str, A
                 if line.startswith('__SPATIAL_QUERY_META__'):
                     tool_query_metadata = json.loads(line[len('__SPATIAL_QUERY_META__'):])
 
-    if agent_config.spatial_protocol == 'v3' and vlm_calls:
-        if metadata_result.error or not (result.error or tool_query_metadata):
-            raise RuntimeError('Cannot verify kernel VLM completion: ' + str(metadata_result.error or 'missing query status'))
-        if result.error and 'timed out' in result.error.lower():
-            raise TimeoutError(result.error)
+    if agent_config.spatial_protocol in ('v3', 'v3-lanes') and vlm_calls:
+        if not result.error and (metadata_result.error or not tool_query_metadata):
+            result.error = "Cannot verify kernel VLM completion: " + str(metadata_result.error or "missing query status")
         for query in tool_query_metadata:
-            if query.get('error_type') == 'ContextBudgetError':
-                from spatial_agent.mac.scoring import ContextBudgetError
-                raise ContextBudgetError(query['error'])
-            if query.get('error_type'):
-                raise RuntimeError('Kernel visual model request failed: ' + str(query['error']))
+            if query.get("error") or query.get("error_type"):
+                result.error = result.error or "Kernel visual model request failed: " + str(query.get("error") or query["error_type"])
     # 5. Collect VLM queries from the vlm + feedback modules
     vlm_queries = []
     if vlm_module and hasattr(vlm_module, "get_and_clear_queries"):

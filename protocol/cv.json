@@ -30,11 +30,8 @@
   "context_output_policy": "adaptive",
   "context_min_output_tokens": 1024,
   "continue_on_context_exhaustion": true,
-  "spatial_protocol": "v3",
+  "spatial_protocol": "v3-lanes",
   "mac_temperature": 1.0,
-  "mac_v3_revision": "ngs",
-  "mac_individual_tool_reviews": true,
-  "mac_evaluator_candidates_last": true,
   "video_max_fps": 1,
   "decode_seed": 42,
   "sample_ids": [
@@ -138,5 +135,8 @@
     "928",
     "940",
     "965"
-  ]
+  ],
+  "mac_beta": 2.0,
+  "mac_candidate_count": 4,
+  "mac_max_samples": 6
 }

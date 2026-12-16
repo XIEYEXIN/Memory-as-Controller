@@ -112,14 +112,13 @@ async def choose(state, config, messages):
     emit('mac_candidates',checks=checks,candidates=public,sample_count=len(checks))
     logits=[0.0]*len(candidates); details=[]; grades={}; selected=0
     if len(candidates)>1:
-        for attempt in (1,2):
-            try:
-                logits,details=await score(client,context,candidates,session);break
-            except ContextBudgetError:
-                raise
-            except Exception as exc:
-                emit('base_scoring_error',attempt=attempt,error=str(exc))
-                if attempt==2:raise ScoringProtocolError('Base scoring failed') from exc
+        try:
+            logits,details=await score(client,context,candidates,session)
+        except ContextBudgetError:
+            raise
+        except Exception as exc:
+            emit('base_scoring_error',attempt=1,error=str(exc))
+            raise ScoringProtocolError('Base scoring failed') from exc
     if candidates:
         grades=await grade(candidates,'normal')
         values=[z+cfg.mac_beta*(aggregate(grades[c['candidate_id']]) or 0) for z,c in zip(logits,candidates)]

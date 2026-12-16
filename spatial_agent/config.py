@@ -233,7 +233,7 @@ class SpatialAgentConfig:
 
     # --- GPU Server ---
     gpu_server: str = "auto"  # "auto" discovers from gpu_server.json; "http://host:port" for direct
-    gpu_tool_max_retries: int = 3  # max retries per GPU tool call (-1 = no retry)
+    gpu_tool_max_retries: int = 1  # compatibility setting, one RPC per action
 
     # --- Context Management ---
     condense_errors: bool = True  # replace verbose AIMessages of errored steps with condensed versions

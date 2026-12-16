@@ -27,7 +27,7 @@
   "compact_traces": true,
   "generate_report": false,
   "gpu_server": "auto",
-  "spatial_protocol": "v2",
+  "spatial_protocol": "v3-lanes",
   "context_output_policy": "adaptive",
   "context_min_output_tokens": 1024,
   "continue_on_context_exhaustion": true,
@@ -133,5 +133,9 @@
     "4968",
     "5073",
     "5094"
-  ]
+  ],
+  "mac_beta": 2.0,
+  "mac_temperature": 1.0,
+  "mac_candidate_count": 4,
+  "mac_max_samples": 6
 }

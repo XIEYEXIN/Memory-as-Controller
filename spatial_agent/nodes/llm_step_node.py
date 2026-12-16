@@ -14,7 +14,8 @@ from typing import Any, Dict
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 
-from spatial_agent.llm.react_response_schema import ReactResponseValidator
+from spatial_agent.llm.react_response_schema import ReactResponseValidator, validate_action
+from spatial_agent.llm.react_prompt import action_format
 from spatial_agent.llm.response_schema import LLMResponseValidator
 from spatial_agent.state import AgentState
 
@@ -35,17 +36,37 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
     # Preserve the text and multimodal parts of the live conversation.
     messages = _state_messages_to_openai(state["messages"])
 
+    cfg.get("termination_guard", {})["steps"]=state["step_count"]+1
     review = None
     invalid = None
     try:
         agent_config = cfg["agent_config"]
-        if agent_config.controller_mode == "memory_controller" and agent_config.spatial_protocol == "v3":
+        if agent_config.controller_mode == "memory_controller" and agent_config.spatial_protocol == "v3-lanes":
+            from spatial_agent.mac.lanes import choose
+            from spatial_agent.mac.lanes import InvalidRecovery
+            try:
+                raw_text, review = await choose(state, config, messages)
+            except InvalidRecovery as exc:
+                raw_text, review, invalid = "", None, str(exc)
+            reasoning = None
+        elif agent_config.controller_mode == "memory_controller" and agent_config.spatial_protocol == "v3":
             from spatial_agent.mac.v3_controller import choose
             raw_text, review, invalid = await choose(state, config, messages)
             reasoning = None
         elif agent_config.controller_mode == "memory_controller":
             from spatial_agent.mac.controller import propose_and_select
             raw_text, reasoning = await propose_and_select(state, config, messages)
+        elif agent_config.executor_type == "react":
+            if agent_config.spatial_protocol == "v3-lanes":
+                messages = [*messages, dict(role="user", content=action_format())]
+            raw_text, reasoning, meta = await llm_client.generate(
+                messages, role_params=agent_config.main_params,
+                session_id=state["session_id"], usage_session_id=state["session_id"],
+                return_metadata=True)
+            if (meta.get("output_truncated") or meta.get("finish_reason") not in (None,"stop")
+                    or (agent_config.spatial_protocol == "v3-lanes" and
+                        (meta.get("finish_reason") != "stop" or not (raw_text or "").strip()))):
+                invalid="Incomplete action: "+str(meta.get("finish_reason"))
         else:
             raw_text, reasoning = await llm_client.generate(
                 messages, role_params=agent_config.main_params,
@@ -62,7 +83,7 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
                 logger.log_step(state['session_id'], dict(event_type='infrastructure_or_budget_error',
                     step_index=state['step_count'], error_type=type(exc).__name__, error=str(exc)))
             raise
-        if agent_config.spatial_protocol == "v3":
+        if agent_config.spatial_protocol in ("v3", "v3-lanes"):
             raise
         # LLM call failed entirely (timeout, connection error, API error)
         error_msg = f"LLM call failed: {type(exc).__name__}: {exc}"
@@ -95,17 +116,21 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
         if invalid:
             raise ValueError(invalid)
         if executor_type == "react":
-            parsed = ReactResponseValidator.validate(raw_text, step=state["step_count"])
+            if agent_config.spatial_protocol == "v3-lanes":
+                _, parsed = validate_action(raw_text, state["step_count"], state["instruction"],
+                                            cfg.get("option_labels"))
+            else:
+                parsed = ReactResponseValidator.validate(raw_text, step=state["step_count"])
         else:
             parsed = LLMResponseValidator.validate(raw_text)
     except ValueError as exc:
-        error_msg = str(exc)
+        error_msg = str(exc)[:500]
         # Minimal placeholder so the assistant turn is represented in context.
         # Don't echo the raw malformed output — it's noise and bloats context.
         ai_msg = AIMessage(content=f"[Format Error] {error_msg}")
         feedback_msg = HumanMessage(
             content=(
-                "Re-read the required format in the system prompt and try again."
+                f"Action failed: {error_msg}. No tool ran. Choose the next action in the required format."
             )
         )
 
@@ -122,6 +147,8 @@ async def llm_step_node(state: AgentState, config: RunnableConfig) -> Dict[str, 
             "current_llm_response": None,
             "failure_count": state["failure_count"] + 1,
             "last_error_type": "validation_failed",
+            "action_errors": [*state.get("action_errors", []),
+                              dict(step=state["step_count"],error=error_msg,executed=False)],
         }
 
     # Success: extract structured response

@@ -93,16 +93,14 @@ async def propose_and_select(state, config, messages):
              base_probs=[1.0], controlled_probs=[1.0])
     else:
         logits = None
-        for attempt in range(2):
-            try:
-                logits, details = await score(client, messages, candidates, session)
-                break
-            except ContextBudgetError:
-                raise
-            except Exception as exc:
-                emit('base_scoring_error', attempt=attempt+1, error=str(exc))
-                if attempt:
-                    raise ScoringProtocolError('Base likelihood scoring failed; experiment must stop') from exc
+        try:
+            logits, details = await score(client, messages, candidates, session)
+
+        except ContextBudgetError:
+            raise
+        except Exception as exc:
+            emit('base_scoring_error', attempt=1, error=str(exc))
+            raise ScoringProtocolError('Base likelihood scoring failed') from exc
         base = softmax(logits); ids = [c['candidate_id'] for c in candidates]
         visual_access = dict(key_frame_list_indices=list(cfg.get('key_frame_list_indices', [])),
                              original_frame_indices=list(cfg.get('key_frame_indices', [])),
@@ -112,22 +110,21 @@ async def propose_and_select(state, config, messages):
         data = evaluators.requests(state, candidates, ac, visual_access); scores = {}; fallback = None
         for axis in ('evidence', 'consistency'):
             item = data[axis]
-            for attempt in range(2):
-                try:
-                    emit('evaluator_input', axis=axis, system=item['system'], user=item['user'])
-                    raw, _, meta = await client.generate([
-                        dict(role='system', content=item['system']),
-                        dict(role='user', content=json.dumps(item['user'], ensure_ascii=False))],
-                        role_params=ac.evaluator_params, session_id=session, usage_session_id=session,
-                        response_format=evaluators.schema(ids), purpose=axis+'_evaluator', return_metadata=True)
-                    emit('evaluator_output', axis=axis, content=raw, **meta)
-                    if meta.get('output_truncated'):
-                        raise ValueError('Evaluator output truncated')
-                    scores[axis] = evaluators.parse_scores(raw, ids); break
-                except ContextBudgetError:
-                    raise
-                except Exception as exc:
-                    emit('evaluator_error', axis=axis, attempt=attempt+1, error=str(exc))
+            try:
+                emit('evaluator_input', axis=axis, system=item['system'], user=item['user'])
+                raw, _, meta = await client.generate([
+                    dict(role='system', content=item['system']),
+                    dict(role='user', content=json.dumps(item['user'], ensure_ascii=False))],
+                    role_params=ac.evaluator_params, session_id=session, usage_session_id=session,
+                    response_format=evaluators.schema(ids), purpose=axis+'_evaluator', return_metadata=True)
+                emit('evaluator_output', axis=axis, content=raw, **meta)
+                if meta.get('output_truncated'):
+                    raise ValueError('Evaluator output truncated')
+                scores[axis] = evaluators.parse_scores(raw, ids)
+            except ContextBudgetError:
+                raise
+            except Exception as exc:
+                emit('evaluator_error', axis=axis, attempt=1, error=str(exc))
             if axis not in scores:
                 fallback = 'evaluator_failure_base_policy'; break
         n = [scores['evidence'][cid]['score'] for cid in ids] if not fallback else [0]*len(ids)

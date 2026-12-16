@@ -114,4 +114,5 @@ class AgentState(TypedDict):
 
     # Actual executed tool calls only; proposals never enter this memory.
     selected_reviews: List[Dict[str, Any]]
+    action_errors: List[Dict[str, Any]]
     mac_history: List[Dict[str, Any]]
