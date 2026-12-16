@@ -20,6 +20,18 @@ def select_key_frame_indices(length, budget):
     return [round(i*(length-1)/(count-1)) for i in range(count)]
 
 
+def grouped_key_frames(groups, frame_indices_groups, budget):
+    """Yield the clip number, sampled position and original frame in display order."""
+    if frame_indices_groups and len(frame_indices_groups) != len(groups):
+        raise ValueError('Each clip needs its own frame mapping')
+    for video, group in enumerate(groups, 1):
+        original = frame_indices_groups[video - 1] if frame_indices_groups else None
+        if original and len(original) != len(group):
+            raise ValueError('Clip frames and original frame indices must align')
+        for pos in select_key_frame_indices(len(group), budget):
+            yield video, pos, original[pos] if original else pos
+
+
 def key_frame_labels(frame_indices, list_indices, video_indices=None):
     frames = list(frame_indices or [])
     positions = list(list_indices or [])

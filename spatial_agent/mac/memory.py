@@ -67,7 +67,16 @@ async def feedback_with_memory(state, config):
         status='error' if step.get('error') else 'success',
         planner_content={k: response[k] for k in ('purpose', 'reasoning', 'next_goal')},
         observation=observation(step, feedback, delivered_images))
-    if ac.spatial_protocol == 'v3':
+    if ac.spatial_protocol == 'v3-lanes':
+        record.pop('planner_content')
+        # In-memory references to what was delivered after rollback and show limits.
+        record['attachments'] = [p for m in messages if getattr(m, 'type', None) == 'human'
+            and isinstance(m.content, list) for p in m.content if p.get('type') == 'image_url']
+        record['feedback'] = feedback
+        warnings = re.search(r'\n\[Warnings\]\n(.*?)(?=\n\[|\Z)', feedback, re.S)
+        if warnings:
+            record['observation']['warnings'].append(bounded(warnings[1], 1000))
+    elif ac.spatial_protocol == 'v3':
         record.pop('planner_content')
     result['mac_history'] = [*state.get('mac_history', []), record]
     return result

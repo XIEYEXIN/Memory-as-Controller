@@ -118,28 +118,13 @@ def _find_alive_server(registry: dict, tool_name: Optional[str] = None) -> Optio
 def _get_server_connection(tool_name: Optional[str] = None) -> tuple[str, str]:
     """Get an alive authenticated GPU server connection for ``tool_name``.
 
-    Non-sticky: selection runs per call so load spreads across all eligible
-    servers. Waits up to 4 hours if none are available, polling every 10s.
+    Select an available service once for this call.
     """
     registry = _read_registry()
     connection = _find_alive_server_connection(registry, tool_name)
 
     if connection is None:
-        logger.debug("[GPUTool] No alive GPU server found for tool=%s. Waiting...", tool_name)
-        for attempt in range(1440):  # 1440 x 10s = 4 hours
-            time.sleep(10)
-            registry = _read_registry()
-            connection = _find_alive_server_connection(registry, tool_name)
-            if connection is not None:
-                break
-            if (attempt + 1) % 6 == 0:
-                elapsed_min = (attempt + 1) * 10 // 60
-                logger.debug("[GPUTool] Still waiting for GPU server... (%dm)", elapsed_min)
-        else:
-            raise RuntimeError(
-                "No alive GPU server found in gpu_server.json after 4 hours. "
-                "Start a GPU server via the agent manager."
-            )
+        raise RuntimeError(f"No available GPU service for {tool_name}")
 
     url, auth_token = connection
     logger.debug("[GPUTool] Using GPU server at %s (tool=%s)", url, tool_name)
@@ -155,7 +140,7 @@ def _get_server_url(tool_name: Optional[str] = None) -> str:
 # HTTP request timeout (per-request, not connection)
 # Kept strictly below the Jupyter cell timeout (config.timeout_sec = 600s) so
 # that a stalled GPU request fails HTTP-timeout with budget left for
-# ``_call_remote`` to retry on a different server via per-call selection.
+# returning the error to the next action.
 # ---------------------------------------------------------------------------
 
 _HTTP_TIMEOUT = 450  # seconds
@@ -231,9 +216,9 @@ class GPUTool:
 
     TOOL_PROMPT_DESCRIPTION: str = ""  # Override in subclasses
 
-    def __init__(self, deployment_name: str = "", gpu_tool_max_retries: int = 3):
+    def __init__(self, deployment_name: str = "", gpu_tool_max_retries: int = 1):
         self._deployment_name = deployment_name
-        self._max_retries = max(gpu_tool_max_retries, 1)
+        self._max_retries = 1  # legacy argument retained for callers
 
     @classmethod
     def get_prompt_description(cls, ablations: dict = None) -> str:
@@ -257,51 +242,28 @@ class GPUTool:
         The request body is JSON: {version, deployment, method, kwargs}.
         Images, arrays, and known result dataclasses use explicit tagged values.
 
-        Retries up to ``self._max_retries`` times with exponential backoff.
-        Each attempt re-runs server selection, so a retry naturally lands on
-        a different server when multiple are alive.
+        One RPC per selected call. Propagate the concrete error to the agent.
         """
         payload = encode_request(self._deployment_name, method_name, kwargs)
         tool_name = _deployment_to_tool(self._deployment_name)
 
-        for attempt in range(self._max_retries):
-            try:
-                url, auth_token = _get_server_connection(tool_name)
-                resp = requests.post(
-                    f"{url}/call",
-                    data=payload,
-                    headers={
-                        "Authorization": f"Bearer {auth_token}",
-                        "Content-Type": "application/json",
-                    },
-                    timeout=_HTTP_TIMEOUT,
-                )
-
-                result = decode_response(resp.content)
-                if resp.status_code != 200:
-                    raise RuntimeError(
-                        f"GPU server returned HTTP {resp.status_code} without an error"
-                    )
-                return result
-
-            except Exception as exc:
-                if _is_application_error(exc):
-                    raise
-
-                if attempt < self._max_retries - 1:
-                    backoff = 5 * (2 ** attempt)
-                    logger.warning(
-                        "[GPUTool] %s.%s attempt %d/%d failed: %s. "
-                        "Retrying in %ds...",
-                        self.__class__.__name__, method_name,
-                        attempt + 1, self._max_retries, exc, backoff,
-                    )
-                    time.sleep(backoff)
-
-        raise RuntimeError(
-            f"{self.__class__.__name__}.{method_name} is temporarily unavailable. "
-            f"The GPU server may be restarting. Please try again."
+        url, auth_token = _get_server_connection(tool_name)
+        resp = requests.post(
+            f"{url}/call",
+            data=payload,
+            headers={
+                "Authorization": f"Bearer {auth_token}",
+                "Content-Type": "application/json",
+            },
+            timeout=_HTTP_TIMEOUT,
         )
+
+        result = decode_response(resp.content)
+        if resp.status_code != 200:
+            raise RuntimeError(
+                f"GPU server returned HTTP {resp.status_code} without an error"
+            )
+        return result
 
 
 def _is_application_error(exc: Exception) -> bool:

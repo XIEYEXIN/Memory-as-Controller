@@ -61,17 +61,21 @@ async def worker(workflow, benchmark, sample, predictions, pred_file, semaphore,
 
             instruction = f"{sample.question}\n\n{benchmark.data_specific_prompt}"
 
+            option_labels = []
             if hasattr(sample, "choices") and sample.choices:
                 if isinstance(sample.choices, dict):
                     for letter, text in sample.choices.items():
+                        option_labels.append(letter)
                         instruction += f"\n{letter}. {text}"
                 elif isinstance(sample.choices, list):
                     for i, text in enumerate(sample.choices):
+                        option_labels.append(chr(65+i))
                         instruction += f"\n{chr(65+i)}. {text}"
 
             run_result = await workflow.arun(
                 instruction=instruction,
                 images=sample.images,
+                option_labels=option_labels or None,
                 answer=sample.answer,
                 session_id=str(sid),
                 frame_indices=getattr(sample, "frame_indices", None),
@@ -92,6 +96,15 @@ async def worker(workflow, benchmark, sample, predictions, pred_file, semaphore,
             answer_text = run_result.get("final_answer", {}).get("text", "")
         except Exception as exc:
             from spatial_agent.mac.scoring import ContextBudgetError
+            from spatial_agent.mac.notool import FreshAnswerFailed
+            if isinstance(exc, FreshAnswerFailed):
+                async with lock:
+                    with open(os.path.join(workflow.config.work_dir, 'unscored.jsonl'), 'a') as handle:
+                        handle.write(json.dumps(dict(sample_id=str(sid), status='fresh_failed_unscored',
+                                                     error=str(exc),attempts=1)) + '\n')
+                workflow.llm_client.pop_session_usage(str(sid))
+                print(f'[Unscored] Sample {sid}: {exc}')
+                return
             if (isinstance(exc, ContextBudgetError) and
                 getattr(getattr(workflow, 'config', None), 'continue_on_context_exhaustion', False)):
                 # No prediction, score or invented answer. Preserve trace and let
@@ -203,10 +216,15 @@ async def main():
 
     # Freeze actual selected IDs/order and question/options identity, not merely
     # the random seed. No labels enter this cohort or the model context.
-    cohort = [{"sample_id": str(s.sample_id), "input_sha256": hashlib.sha256(
-        json.dumps(dict(question=s.question, choices=getattr(s, 'choices', None),
-            instruction_suffix=benchmark.data_specific_prompt, video=getattr(s, 'video', None)),
-            ensure_ascii=False, sort_keys=True, default=str).encode()).hexdigest()} for s in benchmark]
+    cohort = []
+    for sample in benchmark:
+        inputs = dict(question=sample.question, choices=getattr(sample, 'choices', None),
+                      instruction_suffix=benchmark.data_specific_prompt, video=getattr(sample, 'video', None))
+        if getattr(sample, 'video_paths', None):
+            inputs['video_paths'] = [os.path.relpath(path, benchmark.data_path) for path in sample.video_paths]
+        digest = hashlib.sha256(json.dumps(inputs, ensure_ascii=False, sort_keys=True,
+                                           default=str).encode()).hexdigest()
+        cohort.append({"sample_id": str(sample.sample_id), "input_sha256": digest})
     cohort_path = os.path.join(config.work_dir, 'cohort.json')
     if os.path.exists(cohort_path):
         with open(cohort_path) as f:
@@ -255,7 +273,7 @@ async def main():
         if os.path.isfile(terminal_path):
             with open(terminal_path) as terminal:
                 completed_ids.update(str(row["sample_id"]) for row in map(json.loads, terminal)
-                                     if row["status"] == "context_exhausted_unscored")
+                                     if row["status"] in ("context_exhausted_unscored", "invalid_recovery_unscored", "fresh_failed_unscored"))
 
     tasks = []
     for sample in benchmark:

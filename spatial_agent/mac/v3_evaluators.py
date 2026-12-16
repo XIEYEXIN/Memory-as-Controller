@@ -80,21 +80,19 @@ async def evaluate(client, cfg, session, requests, ids, emit, phase):
     for axis in AXES:
         req = requests[axis]
         messages = [dict(role='system',content=req['system']),dict(role='user',content=json.dumps(req['user'],ensure_ascii=False))]
-        for attempt in (1,2):
-            raw, _, meta = await client.generate(messages, role_params=cfg.evaluator_params,session_id=session,
-                usage_session_id=session,response_format=schema,purpose=axis+'_evaluator',return_metadata=True)
-            try:
-                if meta.get('output_truncated') or meta.get('output_empty'):
-                    raise ValueError('Evaluator output empty/truncated')
-                parsed = evaluators.parse_scores(raw,ids)
-                if any(len(v['reason'])>180 for v in parsed.values()):
-                    raise ValueError('Reason exceeds 180 characters')
-            except (ValueError,KeyError,TypeError) as exc:
-                emit('evaluator_error',axis=axis,attempt=attempt,phase=phase,error=str(exc))
-                continue
-            for cid in ids:
-                grades[cid][axis] = parsed[cid]
-            break
+        raw, _, meta = await client.generate(messages, role_params=cfg.evaluator_params,session_id=session,
+            usage_session_id=session,response_format=schema,purpose=axis+'_evaluator',return_metadata=True)
+        try:
+            if meta.get('output_truncated') or meta.get('output_empty'):
+                raise ValueError('Evaluator output empty/truncated')
+            parsed = evaluators.parse_scores(raw,ids)
+            if any(len(v['reason'])>180 for v in parsed.values()):
+                raise ValueError('Reason exceeds 180 characters')
+        except (ValueError,KeyError,TypeError) as exc:
+            emit('evaluator_error',axis=axis,attempt=1,phase=phase,error=str(exc))
+            continue
+        for cid in ids:
+            grades[cid][axis] = parsed[cid]
     return grades
 
 

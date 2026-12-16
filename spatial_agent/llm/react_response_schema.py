@@ -145,3 +145,27 @@ class ReactResponseValidator:
             code=code,
             raw_content=raw_text,
         )
+
+
+def validate_action(raw, step, instruction, option_labels=None):
+    """Validate a single action before either ReAct dispatch or MaC admission."""
+    if len(re.findall(r'\*\*Tool[ _]Call\*\*', raw, re.I)) != 1:
+        raise ValueError('Exactly one Tool Call section is required')
+    body = re.split(r'\*\*Tool[ _]Call\*\*',raw,flags=re.I)[-1].lstrip(': \n\t')
+    if body.startswith('```') and (body.count('```')!=2 or not body.rstrip().endswith('```')):
+        raise ValueError('Use a single complete JSON block with no extra action')
+    parsed = ReactResponseValidator.validate(raw, step)
+    clean = LLMResponseValidator._strip_thinking(raw) or raw
+    envelope = ReactResponseValidator._parse_markdown_schema(clean)
+    call = json.loads(envelope['tool_call'])
+    call['tool'] = call['tool'].strip()
+    call['args'] = call.get('args') or {}
+    json.dumps(call, allow_nan=False)
+    if call['tool'] == 'ReturnAnswer':
+        args = call['args']
+        choices = option_labels if option_labels is not None else re.findall(r'^([A-Z])\.\s+', instruction, re.M)
+        ans = args.get('answer')
+        if (set(args) != {'answer'} or type(ans) not in (int, float, str)
+                or not str(ans).strip() or (choices and ans not in choices)):
+            raise ValueError('ReturnAnswer needs one valid option letter or the requested free answer')
+    return call, parsed

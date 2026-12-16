@@ -157,55 +157,9 @@ def build_react_system_prompt(
         " Small returned values appear in execution feedback; ReturnAnswer submits and ends the session."
     )
 
-    _response_format = (
-        "## Response Format (MANDATORY)\n\n"
-        "Every response MUST use this exact markdown format with a single "
-        "JSON tool call:\n\n"
-        "**Purpose**: What this step accomplishes\n\n"
-        "**Reasoning**: Your chain-of-thought\n\n"
-        "**Next Goal**: What you plan to call next\n\n"
-        "**Tool Call**:\n"
-        "```json\n"
-        "{\"tool\": \"<dotted.name>\", \"args\": {\"<kwarg>\": <value>}}\n"
-        "```\n\n"
-        "Rules:\n"
-        "- Exactly ONE JSON object per response. Multiple calls in one step "
-        "are rejected.\n"
-        "- `tool` is a dotted name: `tools.<Module>.<method>`, "
-        "`vlm.locate`, `vlm.ask_with_thinking`, `show`, or `ReturnAnswer`. "
-        "There is NO `feedback.show` — the tool is just `show`.\n"
-        "- `args` is a JSON object mapping kwarg name → value. The value "
-        "may be any JSON type:\n"
-        "  - A **JSON string** that parses as a restricted Python expression "
-        "(variable ref, attribute, subscript, slice, tuple/list/dict of "
-        "the same) is injected as that expression. "
-        "Example: `\"image\": \"InputImages[0]\"` → `image=InputImages[0]`.\n"
-        "  - A **JSON string** of prose or any other natural-language text "
-        "is treated as a Python string literal. "
-        "Example: `\"question\": \"What is this?\"` → `question='What is this?'`. "
-        "You do NOT need to double-escape quotes.\n"
-        "  - A **JSON array** is rendered as a Python list, with each "
-        "element interpreted by the same rule. "
-        "Example: `\"visual_input\": [\"InputImages[0]\", \"InputImages[15]\"]` "
-        "→ `visual_input=[InputImages[0], InputImages[15]]`.\n"
-        "  - A **JSON object** is rendered as a Python dict under the same "
-        "rules applied recursively to each value.\n"
-        "- Allowed expression constructs: literals, variable refs "
-        "(`InputImages`, `result_3`), attribute access (`result_5.depth`), "
-        "subscripts/slices (`InputImages[:32]`, `result_2.frame_indices[0]`), "
-        "tuples, lists, dicts.\n"
-        "- A **single method call** per leaf is allowed when its receiver "
-        "chain is rooted at a kernel-bound base (`result_<N>`, "
-        "`InputImages`, `Metadata`, etc.). "
-        "Example: `\"position\": \"result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)\"` "
-        "→ `position=result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)`. "
-        "Nested calls inside method args are rejected.\n"
-        "- NOT allowed in expressions: operators (`+`, `*`, etc.), "
-        "comparisons, comprehensions, lambdas, nested/free calls on "
-        "non-kernel names (`np.argmax(...)`, `print(...)`). "
-        "If you need a computed value, compute it with a prior tool call "
-        "and reference the `result_<step>` variable."
-    )
+    _response_format = response_format()
+    if config.spatial_protocol == 'v3-lanes':
+        _response_format = ''  # Sent once, after the history and current lane.
 
     _available_tools = (
         "## Available Tools\n\n"
@@ -353,3 +307,64 @@ def build_react_system_prompt(
     prompt = "\n\n".join(s for s in sections if s)
     prompt = re.sub(r"\n{3,}", "\n\n", prompt)
     return prompt.strip()
+
+
+def response_format():
+    return (
+        "## Response Format (MANDATORY)\n\n"
+        "Every response MUST use this exact markdown format with a single "
+        "JSON tool call:\n\n"
+        "**Purpose**: What this step accomplishes\n\n"
+        "**Reasoning**: Your chain-of-thought\n\n"
+        "**Next Goal**: What you plan to call next\n\n"
+        "**Tool Call**:\n"
+        "```json\n"
+        "{\"tool\": \"<dotted.name>\", \"args\": {\"<kwarg>\": <value>}}\n"
+        "```\n\n"
+        "Rules:\n"
+        "- Exactly ONE JSON object per response. Multiple calls in one step "
+        "are rejected.\n"
+        "- `tool` is a dotted name: `tools.<Module>.<method>`, "
+        "`vlm.locate`, `vlm.ask_with_thinking`, `show`, or `ReturnAnswer`. "
+        "There is NO `feedback.show` — the tool is just `show`.\n"
+        "- `args` is a JSON object mapping kwarg name → value. The value "
+        "may be any JSON type:\n"
+        "  - A **JSON string** that parses as a restricted Python expression "
+        "(variable ref, attribute, subscript, slice, tuple/list/dict of "
+        "the same) is injected as that expression. "
+        "Example: `\"image\": \"InputImages[0]\"` → `image=InputImages[0]`.\n"
+        "  - A **JSON string** of prose or any other natural-language text "
+        "is treated as a Python string literal. "
+        "Example: `\"question\": \"What is this?\"` → `question='What is this?'`. "
+        "You do NOT need to double-escape quotes.\n"
+        "  - A **JSON array** is rendered as a Python list, with each "
+        "element interpreted by the same rule. "
+        "Example: `\"visual_input\": [\"InputImages[0]\", \"InputImages[15]\"]` "
+        "→ `visual_input=[InputImages[0], InputImages[15]]`.\n"
+        "  - A **JSON object** is rendered as a Python dict under the same "
+        "rules applied recursively to each value.\n"
+        "- Allowed expression constructs: literals, variable refs "
+        "(`InputImages`, `result_3`), attribute access (`result_5.depth`), "
+        "subscripts/slices (`InputImages[:32]`, `result_2.frame_indices[0]`), "
+        "tuples, lists, dicts.\n"
+        "- A **single method call** per leaf is allowed when its receiver "
+        "chain is rooted at a kernel-bound base (`result_<N>`, "
+        "`InputImages`, `Metadata`, etc.). "
+        "Example: `\"position\": \"result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)\"` "
+        "→ `position=result_2.get_centroid_3d(result_1, frame=result_1.frame_indices[0], object=0)`. "
+        "Nested calls inside method args are rejected.\n"
+        "- NOT allowed in expressions: operators (`+`, `*`, etc.), "
+        "comparisons, comprehensions, lambdas, nested/free calls on "
+        "non-kernel names (`np.argmax(...)`, `print(...)`). "
+        "If you need a computed value, compute it with a prior tool call "
+        "and reference the `result_<step>` variable."
+    )
+
+
+def action_format():
+    """Shared final instruction for paired structured turns, never persisted."""
+    return response_format().replace("Your chain-of-thought", "Brief justification for this action") + (
+        '\n- For ReturnAnswer use only {"tool":"ReturnAnswer","args":{"answer":<value>}}. '
+        'For multiple choice, give one listed option letter. For an open question, '
+        'give the requested number or nonempty text.'
+    )
