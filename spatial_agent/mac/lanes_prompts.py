@@ -100,6 +100,8 @@ def messages(axis, state, cfg, candidate, access):
                    initial_visual_access=access, candidates=[dict(candidate_id=candidate['candidate_id'], call=call)])
     history = state.get('mac_history', [])
     if axis == 'consistency':
+        if state.get('action_errors'):
+            payload['system_feedback']=state['action_errors']
         payload.update(history=[diagnostic(r) for r in history],
                        prior_identical_steps=[r['step'] for r in history if r['call']==call],
                        available_variables={k:v.get('type','?') for k,v in state.get('variable_registry',{}).items()})

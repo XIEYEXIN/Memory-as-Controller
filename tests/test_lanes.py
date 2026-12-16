@@ -79,7 +79,7 @@ def test_incomplete_axis_and_single():
     _,review=run(case)
     assert review['grades']==dict(evidence=None,consistency=grade(-1))
     assert case[-1][-1]['aggregate']==[-1] and case[-1][-1]['base_logits'] is None
-    assert len(case[2])==9
+    assert len(case[2])==8
     assert lanes.value(dict(evidence=None,consistency=None)) is None
 
 

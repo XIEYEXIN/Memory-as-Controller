@@ -6,14 +6,24 @@ from spatial_agent.llm.frame_mapping import grouped_key_frames, key_frame_labels
 from spatial_agent.nodes.router import COT_FALLBACK_SYSTEM_PROMPT, _parse_boxed_answer
 
 
+class FreshAnswerFailed(RuntimeError):
+    """Exhausted the only permitted isolated request for this sample."""
+
+
 async def fresh_answer(client, config, frames, instruction, session, image_labels=None):
-    if not frames:
-        raise ValueError("Fresh visual answer requires video frames")
-    content, meta = await client.generate_vision_query(
-        images=frames, question=instruction + "\n\nThink step-by-step, then place your final answer inside \\boxed{}.",
-        system_prompt=COT_FALLBACK_SYSTEM_PROMPT, role_params=config.general_params,
-        session_id=session, usage_session_id=session, return_metadata=True,
-        image_labels=image_labels)
+    try:
+        if not frames:
+            raise ValueError("Fresh visual answer requires video frames")
+        content, meta = await client.generate_vision_query(
+            images=frames, question=instruction + "\n\nThink step-by-step, then place your final answer inside \\boxed{}.",
+            system_prompt=COT_FALLBACK_SYSTEM_PROMPT, role_params=config.general_params,
+            session_id=session, usage_session_id=session, return_metadata=True,
+            image_labels=image_labels)
+        if (not content or not content.strip() or meta.get('output_truncated')
+                or meta.get('output_empty') or meta.get('finish_reason') not in (None, 'stop')):
+            raise ValueError(f"Incomplete fresh answer: {meta.get('finish_reason')}")
+    except Exception as exc:
+        raise FreshAnswerFailed(f"{type(exc).__name__}: {str(exc)[:400]}") from exc
     return _parse_boxed_answer(content) or content.strip(), meta
 
 

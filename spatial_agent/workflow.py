@@ -119,10 +119,8 @@ class SpatialAgentWorkflow:
         self.config = config
         if config.controller_mode not in {"react", "memory_controller"}:
             raise ValueError("controller_mode must be react or memory_controller")
-        if config.spatial_protocol == 'v3-lanes' and (
-            config.controller_mode != 'memory_controller' or not config.structured_json_history
-        ):
-            raise ValueError('v3-lanes requires memory_controller with structured JSON history')
+        if config.spatial_protocol == 'v3-lanes' and not config.structured_json_history:
+            raise ValueError('v3-lanes requires structured JSON history')
         if config.controller_mode == "memory_controller":
             from spatial_agent.mac.controller import validate_config
             validate_config(config)
@@ -147,7 +145,7 @@ class SpatialAgentWorkflow:
         from spatial_agent.mac.memory import feedback_with_memory
         graph.add_node("feedback_node", feedback_with_memory)
         graph.add_node("reflection_node", reflection_node)
-        graph.add_node("force_terminate", fresh_terminate if v3 else force_terminate)
+        graph.add_node("force_terminate", fresh_terminate if v3 or self.config.executor_type=="react" else force_terminate)
 
         graph.set_entry_point("init_node")
         graph.add_edge("init_node", "plan_node")
@@ -398,7 +396,7 @@ class SpatialAgentWorkflow:
                 num_ref_images=len(loaded_ref_images),
             )
 
-        km = await self._kernel_pool.acquire()
+        km = None
 
         initial_state: AgentState = {
             "session_id": session_id,
@@ -429,10 +427,12 @@ class SpatialAgentWorkflow:
 
         # Each agent step visits ~4-6 LangGraph nodes; the buffer absorbs
         # reflection retries and force-terminate paths.
+        guard = {}
         run_config = {
             "recursion_limit": self.config.max_steps * 6 + 30,
             "configurable": {
                 "kernel_manager": km,
+                "termination_guard": guard,
                 "llm_client": self.llm_client,
                 "tools_module": tools_module,
                 "feedback_module": feedback_module,
@@ -452,9 +452,29 @@ class SpatialAgentWorkflow:
         }
 
         try:
+            km = await self._kernel_pool.acquire()
+            run_config['configurable']['kernel_manager']=km
             final_state = await self.graph.ainvoke(initial_state, config=run_config)
+        except Exception as exc:
+            # A graph that cannot continue gets one independent visual submission.
+            # The guard is per sample, shared across LangGraph's copied configs.
+            from spatial_agent.mac.notool import FreshAnswerFailed
+            from spatial_agent.mac.v3_harness import fresh_terminate
+            if self.config.executor_type != 'react' or isinstance(exc, FreshAnswerFailed):
+                raise
+            if guard.get("started"):
+                raise FreshAnswerFailed(str(exc)[:400]) from exc
+            reason = f"interrupted:{type(exc).__name__}"
+            env=run_config['configurable']
+            env['interruption']=reason
+            if env.get('logger'):
+                env['logger'].log_step(session_id, dict(event_type='interrupted', reason=reason,
+                    error=str(exc)[:400], step_index=guard.get('steps',0)))
+            final_state=dict(initial_state,step_count=guard.get('steps',0))
+            final_state.update(await fresh_terminate(final_state, run_config))
         finally:
-            await self._kernel_pool.release(km)
+            if km is not None:
+                await self._kernel_pool.release(km)
 
         usage = self.llm_client.pop_session_usage(session_id)
 

@@ -138,22 +138,7 @@ async def plan_node(state: AgentState, config: RunnableConfig) -> Dict[str, Any]
     checklist_generated = False
     if getattr(agent_config, "enable_reflection", False):
         checklist, raw_section = _extract_checklist_from_plan(plan_text)
-        # If a CHECKLIST section exists but parsing failed, try a repair call
-        if not checklist and raw_section is not None:
-            _logger.info("[plan_node] Checklist JSON parse failed — attempting repair call")
-            checklist = await _repair_checklist(
-                llm_client, agent_config, raw_section,
-                usage_session_id=state["session_id"],
-            )
-            checklist_repair = bool(checklist)
-        # If still no checklist (model skipped section entirely), generate one
-        if not checklist:
-            _logger.info("[plan_node] No checklist found — generating from scratch")
-            checklist = await _generate_checklist(
-                llm_client, agent_config, plan_text,
-                usage_session_id=state["session_id"],
-            )
-            checklist_generated = bool(checklist)
+        # Missing checklist entries do not trigger another request.
 
     if logger:
         logger.log_step(state["session_id"], {

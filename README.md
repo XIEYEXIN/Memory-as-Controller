@@ -7,10 +7,22 @@
 题目和选项、初始帧、开头计划、已执行动作及反馈 → 低温首项 → 按证据缺口补采 → 校验去重 → 动作基础分 → 逐候选评估 → 选一个动作 → 工具反馈或结束。
 
 - 首项 T=0。五个后续方向依次检查目标与遗漏、替代观测、是否足以作答、独立复核、尚未尝试的路径。每次 T=1，达到 4 个不同合法动作或总计尝试 6 次即停止。NO_ALTERNATIVE 只放弃当前方向。每次只提一个四段 Markdown 加 JSON 的原生动作。
-- 同一图文前缀下对规范 JSON 的真实 token 求平均 logprob，得到 z。工具 F 取 N、G 可用分的均值，终答 F 取 S。选择 z + 2F 最大项，同分保留先入池者。单候选跳过基础分，仍评审。每轴独立尝试最多两次，失败留 null，全缺时仅用基础分。
+- 同一图文前缀下对规范 JSON 的真实 token 求平均 logprob，得到 z。工具 F 取 N、G 可用分的均值，终答 F 取 S。选择 z + 2F 最大项，同分保留先入池者。单候选跳过基础分，仍评审。每轴独立请求一次，失败留 null，全缺时仅用基础分。
 - N、S 看所有成功调用及实际反馈与附件。G 看历史调用、系统诊断、可用变量类型和当前工具契约。各请求 T=0.1，评分、评价和建议共三个字段。仅最近两次已执行工具有机会在反馈后临时附短评。
-- 空池、所有候选的适用轴均为 −1 或全终答均为 −1 时，带本轮记录 T=0.5 重提一次。合法 R 直接执行或提交，不重评。无效 R 记录未评分。达到原生预算上限才进入 fresh no-tool。
+- 空池、所有候选的适用轴均为 −1 或全终答均为 −1 时，带本轮记录 T=0.5 重提一次。合法 R 直接执行或提交，不重评。无法解析的 R 消耗一轮并反馈。已选工具可重复执行。参数错误或工具显存不足消耗当前轮，错误原因传回下一轮，不自动重试。达到上限或无法继续执行时，ReAct 和 MaC 均使用独立 no-tool 的题目、帧和解码种子兜底一次。兜底失败登记未提交，断点恢复跳过该题。
 - VSI、CVBench、Video-MME 的 S 沿用既有问答示例，排除当前题干，其他基准使用基本规则。正式比较时按相同题单和解码种子配对。
+
+## 配对评测
+
+本分支包含共用的 ReAct、独立 no-tool 和 v3-lanes。使用 `protocol/model.json` 中的 Qwen3.5-9B Instruct 设置，按需修改本地服务地址。将名为 `Omni3D-Bench` 和 `OSI-Bench` 的数据目录放在工作目录的 `data/` 下。先配置依赖和工具服务，见 [安装说明](docs/installation.md) 与 [运行说明](docs/running.md)。
+
+```bash
+python protocol/prepare.py omni3d --out work_dir/configs
+python protocol/prepare.py osibench --out work_dir/configs
+python -m spatial_agent.entrypoints.run --model protocol/model.json --dataset work_dir/configs/osibench-v3-lanes-42.json --work_dir work_dir/osibench-v3-lanes-42 --resume
+```
+
+每种方法使用相同的 100 题。OSI 复用已冻结的 ID，Omni3D 对排序后 ID 用独立的抽题种子 42 取样。解码种子分别为 42、43、44。每个配置使用独立结果目录。记录题单时只保留 ID 和输入哈希。用 `python protocol/render_prompts.py` 重新导出下列请求。
 
 ## 完整提示词
 

@@ -92,12 +92,12 @@ async def worker(workflow, benchmark, sample, predictions, pred_file, semaphore,
             answer_text = run_result.get("final_answer", {}).get("text", "")
         except Exception as exc:
             from spatial_agent.mac.scoring import ContextBudgetError
-            from spatial_agent.mac.lanes import InvalidRecovery
-            if isinstance(exc, InvalidRecovery):
+            from spatial_agent.mac.notool import FreshAnswerFailed
+            if isinstance(exc, FreshAnswerFailed):
                 async with lock:
                     with open(os.path.join(workflow.config.work_dir, 'unscored.jsonl'), 'a') as handle:
-                        handle.write(json.dumps(dict(sample_id=str(sid), status='invalid_recovery_unscored',
-                                                     error=str(exc))) + '\n')
+                        handle.write(json.dumps(dict(sample_id=str(sid), status='fresh_failed_unscored',
+                                                     error=str(exc),attempts=1)) + '\n')
                 workflow.llm_client.pop_session_usage(str(sid))
                 print(f'[Unscored] Sample {sid}: {exc}')
                 return
@@ -269,7 +269,7 @@ async def main():
         if os.path.isfile(terminal_path):
             with open(terminal_path) as terminal:
                 completed_ids.update(str(row["sample_id"]) for row in map(json.loads, terminal)
-                                     if row["status"] in ("context_exhausted_unscored", "invalid_recovery_unscored"))
+                                     if row["status"] in ("context_exhausted_unscored", "invalid_recovery_unscored", "fresh_failed_unscored"))
 
     tasks = []
     for sample in benchmark:

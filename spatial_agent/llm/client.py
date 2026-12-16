@@ -53,7 +53,7 @@ _HEALTH_CHECK_TIMEOUT_SEC = 3
 
 
 def request_deadline(setting):
-    """Bound tokenization, connection retries and completion together on v3."""
+    """Bound tokenization and completion together on v3."""
     def decorate(method):
         @wraps(method)
         async def wrapped(self, *args, **kwargs):
@@ -383,6 +383,7 @@ class LLMClient:
         client = self._client_pool.get(endpoint)
         if client is None:
             client = AsyncOpenAI(
+                max_retries=0,
                 api_key=self._api_key,
                 base_url=endpoint,
                 timeout=httpx.Timeout(self.config.llm_timeout_sec, connect=30.0),
@@ -479,7 +480,7 @@ class LLMClient:
     def _request_seed(self, session, purpose, role):
         if not session:
             raise ValueError("Seeded decoding requires the benchmark sample ID")
-        # Role-local indices advance once per logical call, outside transport retries.
+        # Role-local indices advance once per logical call, without transport retries.
         key = (str(session), purpose, role)
         with self._usage_lock:
             index = self._decode_calls[key]
@@ -580,7 +581,7 @@ class LLMClient:
         self,
         messages: List[Dict[str, Any]],
         role_params: Optional[LLMRoleParams] = None,
-        max_retries: int = 5,
+        max_retries: int = 1,
         session_id: Optional[str] = None,
         usage_session_id: Optional[str] = None,
         response_format: Optional[dict] = None,
@@ -598,9 +599,7 @@ class LLMClient:
         Uses sticky routing when ``session_id`` is provided — the same
         session consistently hits the same vLLM server for prefix cache hits.
 
-        Retries up to *max_retries* times on transient errors with exponential
-        backoff.  If all retries fail due to connection errors (server down),
-        waits up to 4 hours for the server to come back before giving up.
+        The legacy max_retries argument is ignored. Send exactly one request.
         """
         params = role_params or self.config.main_params
         api_kwargs = self._build_api_kwargs(params)
@@ -623,105 +622,40 @@ class LLMClient:
         # Proactive re-discovery before picking endpoint
         await self._maybe_rediscover()
 
-        wait_start: Optional[float] = None
-
-        while True:
-            last_exc: Optional[Exception] = None
-            is_connection_failure = False
-
-            for attempt in range(max_retries):
-                endpoint = self._pick_endpoint(session_id)
-                client = self._get_client(endpoint)
-                self._track_request_start(endpoint)
-                try:
-                    response = await asyncio.wait_for(
-                        client.chat.completions.create(
-                            model=self._model,
-                            messages=messages,
-                            **api_kwargs,
-                        ),
-                        timeout=self.config.llm_timeout_sec,
-                    )
-                except self._RETRYABLE_ERRORS as exc:
-                    last_exc = exc
-                    is_connection_failure = isinstance(exc, self._CONNECTION_ERRORS)
-                    if is_connection_failure:
-                        self._mark_unhealthy(endpoint)
-                    logger.warning(
-                        "[LLMClient] Attempt %d/%d failed (%s: %s), retrying...",
-                        attempt + 1, max_retries, type(exc).__name__, exc,
-                    )
-                    await asyncio.sleep(2 ** attempt + random.uniform(0, 1))
-                    continue
-                except Exception as exc:
-                    last_exc = exc
-                    is_connection_failure = False
-                    if attempt < max_retries - 1:
-                        logger.warning(
-                            "[LLMClient] Attempt %d/%d failed (%s: %s), retrying...",
-                            attempt + 1, max_retries, type(exc).__name__, exc,
-                        )
-                        await asyncio.sleep(2 ** attempt + random.uniform(0, 1))
-                        continue
-                    raise
-                finally:
-                    self._track_request_end(endpoint)
-
-                # Guard against vLLM returning empty choices (transient server issue)
-                if not response.choices:
-                    last_exc = RuntimeError("vLLM returned empty choices")
-                    is_connection_failure = True
-                    logger.warning(
-                        "[LLMClient] Attempt %d/%d: empty choices, retrying...",
-                        attempt + 1, max_retries,
-                    )
-                    await asyncio.sleep(2 ** attempt + random.uniform(0, 1))
-                    continue
-
-                # Success — extract content
-                wait_start = None  # reset on success
-                self._record_usage(usage_session_id, response)
-                choice = response.choices[0]
-                content = choice.message.content or ""
-                reasoning = (getattr(choice.message, "reasoning_content", None)
-                             or getattr(choice.message, "reasoning", None))
-                # Incomplete thinking is not a generated action or answer.
-                from spatial_agent.mac.storage import api_event
-                api_event(self.config, usage_session_id, messages, api_kwargs, response, purpose)
-
-                content, reasoning = self._fixup_gemma_thinking(
-                    content, reasoning,
-                )
-                if return_metadata:
-                    return content, reasoning, dict(finish_reason=choice.finish_reason,
-                        output_empty=not bool(content.strip()),
-                        output_truncated=choice.finish_reason=='length',
-                        usage=response.usage.model_dump() if response.usage else None)
-                return content, reasoning
-
-            # All quick retries exhausted
-            if not is_connection_failure:
-                raise last_exc  # type: ignore[misc]
-
-            # Enforce server-wait timeout
-            if wait_start is None:
-                wait_start = time.monotonic()
-            elif time.monotonic() - wait_start > _SERVER_WAIT_TIMEOUT_SEC:
-                logger.error(
-                    "[LLMClient] Server wait timeout (%.0fh). Giving up.",
-                    _SERVER_WAIT_TIMEOUT_SEC / 3600,
-                )
-                raise last_exc  # type: ignore[misc]
-
-            # Server appears down — wait and retry
-            # vLLM: re-discovers endpoints from serve.json
-            # External APIs: sleeps and retries the same endpoint
-            logger.warning(
-                "[LLMClient] Server unreachable after %d retries. "
-                "Waiting %ds before retrying...", max_retries, _SERVER_WAIT_POLL_SEC,
+        endpoint = self._pick_endpoint(session_id)
+        client = self._get_client(endpoint)
+        self._track_request_start(endpoint)
+        try:
+            response = await asyncio.wait_for(
+                client.chat.completions.create(
+                    model=self._model,
+                    messages=messages,
+                    **api_kwargs,
+                ),
+                timeout=self.config.llm_timeout_sec,
             )
-            await self._maybe_rediscover()
-            await asyncio.sleep(_SERVER_WAIT_POLL_SEC)
+        finally:
+            self._track_request_end(endpoint)
+        if not response.choices:
+            raise RuntimeError("vLLM returned empty choices")
+        self._record_usage(usage_session_id, response)
+        choice = response.choices[0]
+        content = choice.message.content or ""
+        reasoning = (getattr(choice.message, "reasoning_content", None)
+                     or getattr(choice.message, "reasoning", None))
+        # Incomplete thinking is not a generated action or answer.
+        from spatial_agent.mac.storage import api_event
+        api_event(self.config, usage_session_id, messages, api_kwargs, response, purpose)
+
+        content, reasoning = self._fixup_gemma_thinking(
+            content, reasoning,
+        )
+        if return_metadata:
+            return content, reasoning, dict(finish_reason=choice.finish_reason,
+                output_empty=not bool(content.strip()),
+                output_truncated=choice.finish_reason=='length',
+                usage=response.usage.model_dump() if response.usage else None)
+        return content, reasoning
 
     # ------------------------------------------------------------------
     # Isolated VLM session (for vlm.locate / vlm.ask_with_thinking)
@@ -743,7 +677,7 @@ class LLMClient:
 
         This is completely separate from the main agent conversation.
         Uses sticky routing when ``session_id`` is provided.
-        Retries on transient errors and waits for server if unavailable.
+        Send one request, including for fresh no-tool answers.
         """
         params = role_params or self.config.vlm_params
         api_kwargs = self._build_api_kwargs(params)
@@ -779,103 +713,40 @@ class LLMClient:
         # Proactive re-discovery before picking endpoint
         await self._maybe_rediscover()
 
-        max_retries = 5
-        wait_start: Optional[float] = None
-
-        while True:
-            last_exc: Optional[Exception] = None
-            is_connection_failure = False
-
-            for attempt in range(max_retries):
-                endpoint = self._pick_endpoint(session_id)
-                client = self._get_client(endpoint)
-                self._track_request_start(endpoint)
-                try:
-                    response = await asyncio.wait_for(
-                        client.chat.completions.create(
-                            model=self._model,
-                            messages=messages,
-                            **api_kwargs,
-                        ),
-                        timeout=self.config.vlm_query_timeout_sec,
-                    )
-                except self._RETRYABLE_ERRORS as exc:
-                    last_exc = exc
-                    is_connection_failure = isinstance(exc, self._CONNECTION_ERRORS)
-                    if is_connection_failure:
-                        self._mark_unhealthy(endpoint)
-                    logger.warning(
-                        "[LLMClient] VLM attempt %d/%d failed (%s: %s), retrying...",
-                        attempt + 1, max_retries, type(exc).__name__, exc,
-                    )
-                    await asyncio.sleep(2 ** attempt + random.uniform(0, 1))
-                    continue
-                except Exception as exc:
-                    last_exc = exc
-                    is_connection_failure = False
-                    if attempt < max_retries - 1:
-                        logger.warning(
-                            "[LLMClient] VLM attempt %d/%d failed (%s: %s), retrying...",
-                            attempt + 1, max_retries, type(exc).__name__, exc,
-                        )
-                        await asyncio.sleep(2 ** attempt + random.uniform(0, 1))
-                        continue
-                    raise
-                finally:
-                    self._track_request_end(endpoint)
-
-                # Guard against vLLM returning empty choices (transient server issue)
-                if not response.choices:
-                    last_exc = RuntimeError("vLLM returned empty choices")
-                    is_connection_failure = True
-                    logger.warning(
-                        "[LLMClient] VLM attempt %d/%d: empty choices, retrying...",
-                        attempt + 1, max_retries,
-                    )
-                    await asyncio.sleep(2 ** attempt + random.uniform(0, 1))
-                    continue
-
-                wait_start = None  # reset on success
-                self._record_usage(usage_session_id, response)
-                choice = response.choices[0]
-                content = choice.message.content or ""
-                reasoning = (getattr(choice.message, "reasoning_content", None)
-                             or getattr(choice.message, "reasoning", None))
-                from spatial_agent.mac.storage import api_event
-                api_event(self.config, usage_session_id, messages, api_kwargs, response, 'vision_query')
-
-                # Fix Gemma-4 thinking leak (skip_special_tokens strips
-                # channel delimiters before the reasoning parser sees them).
-                content, _ = self._fixup_gemma_thinking(content, reasoning)
-
-                # Strip <think>...</think> tags that some vLLM versions
-                # embed directly in content instead of reasoning_content.
-                content = LLMResponseValidator._strip_thinking(content)
-
-                if return_metadata:
-                    return content, dict(finish_reason=choice.finish_reason,
-                        output_empty=not bool(content.strip()),
-                        output_truncated=choice.finish_reason=='length')
-                return content
-
-            # All quick retries exhausted
-            if not is_connection_failure:
-                raise last_exc  # type: ignore[misc]
-
-            # Enforce server-wait timeout
-            if wait_start is None:
-                wait_start = time.monotonic()
-            elif time.monotonic() - wait_start > _SERVER_WAIT_TIMEOUT_SEC:
-                logger.error(
-                    "[LLMClient] VLM server wait timeout (%.0fh). Giving up.",
-                    _SERVER_WAIT_TIMEOUT_SEC / 3600,
-                )
-                raise last_exc  # type: ignore[misc]
-
-            # Server appears down — wait and retry
-            logger.warning(
-                "[LLMClient] VLM server unreachable after %d retries. "
-                "Waiting %ds before retrying...", max_retries, _SERVER_WAIT_POLL_SEC,
+        endpoint = self._pick_endpoint(session_id)
+        client = self._get_client(endpoint)
+        self._track_request_start(endpoint)
+        try:
+            response = await asyncio.wait_for(
+                client.chat.completions.create(
+                    model=self._model,
+                    messages=messages,
+                    **api_kwargs,
+                ),
+                timeout=self.config.vlm_query_timeout_sec,
             )
-            await self._maybe_rediscover()
-            await asyncio.sleep(_SERVER_WAIT_POLL_SEC)
+        finally:
+            self._track_request_end(endpoint)
+        if not response.choices:
+            raise RuntimeError("vLLM returned empty choices")
+        self._record_usage(usage_session_id, response)
+        choice = response.choices[0]
+        content = choice.message.content or ""
+        reasoning = (getattr(choice.message, "reasoning_content", None)
+                     or getattr(choice.message, "reasoning", None))
+        from spatial_agent.mac.storage import api_event
+        api_event(self.config, usage_session_id, messages, api_kwargs, response, 'vision_query')
+
+        # Fix Gemma-4 thinking leak (skip_special_tokens strips
+        # channel delimiters before the reasoning parser sees them).
+        content, _ = self._fixup_gemma_thinking(content, reasoning)
+
+        # Strip <think>...</think> tags that some vLLM versions
+        # embed directly in content instead of reasoning_content.
+        content = LLMResponseValidator._strip_thinking(content)
+
+        if return_metadata:
+            return content, dict(finish_reason=choice.finish_reason,
+                output_empty=not bool(content.strip()),
+                output_truncated=choice.finish_reason=='length')
+        return content

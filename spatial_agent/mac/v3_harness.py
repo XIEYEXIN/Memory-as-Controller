@@ -36,8 +36,15 @@ async def observed_plan(state, config: RunnableConfig):
 
 async def fresh_terminate(state, config: RunnableConfig):
     env=config['configurable']
-    reason=('max_steps' if state['step_count']>=state['max_steps'] else
+    reason=env.get("interruption") or ('max_steps' if state['step_count']>=state['max_steps'] else
             'max_failures' if state['failure_count']>=state['max_failures'] else 'max_tool_calls')
+    guard=env.get("termination_guard")
+    if guard is not None:
+        if guard.get("started"):
+            from spatial_agent.mac.notool import FreshAnswerFailed
+            raise FreshAnswerFailed("Second fresh request suppressed")
+        guard["started"]=True
+        guard["reason"]=reason
     labels = None
     if env.get('input_images_list'):
         labels = key_frame_labels(env['key_frame_indices'], env['key_frame_list_indices'],

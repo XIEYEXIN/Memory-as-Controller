@@ -11,7 +11,7 @@ from .scoring import ContextBudgetError, ScoringProtocolError, score, softmax
 
 
 class InvalidRecovery(ValueError):
-    """The sole repair failed. Do not convert this sample into a guessed answer."""
+    """Dispatch failed. The step node charges one round and returns feedback."""
 
 
 def seed_for(cfg, session, step, *parts):
@@ -99,18 +99,17 @@ async def evaluate(state, env, pool, emit):
         cid = candidate['candidate_id']
         request = prompts.messages(axis, state, cfg, candidate, access)
         async with limit:
-            for trial in range(2):
-                raw, _, meta = await client.generate(
-                    request, role_params=cfg.evaluator_params, session_id=session,
-                    usage_session_id=session, response_format=prompts.SCHEMA,
-                    seed=seed_for(cfg,session,step,'normal',cid,axis,trial),
-                    purpose=axis+'_evaluator', return_metadata=True)
-                try:
-                    if meta.get('finish_reason') != 'stop' or meta.get('output_truncated') or not raw:
-                        raise ValueError('Incomplete review: '+str(meta.get('finish_reason')))
-                    return prompts.parse_grade(raw)
-                except (ValueError, TypeError) as exc:
-                    emit('evaluator_error',candidate_id=cid,axis=axis,attempt=trial+1,error=str(exc)[:300])
+            raw, _, meta = await client.generate(
+                request, role_params=cfg.evaluator_params, session_id=session,
+                usage_session_id=session, response_format=prompts.SCHEMA,
+                seed=seed_for(cfg,session,step,'normal',cid,axis,0),
+                purpose=axis+'_evaluator', return_metadata=True)
+            try:
+                if meta.get('finish_reason') != 'stop' or meta.get('output_truncated') or not raw:
+                    raise ValueError('Incomplete review: '+str(meta.get('finish_reason')))
+                return prompts.parse_grade(raw)
+            except (ValueError, TypeError) as exc:
+                emit('evaluator_error',candidate_id=cid,axis=axis,attempt=1,error=str(exc)[:300])
         return None
 
     async def one(candidate):
@@ -161,16 +160,14 @@ async def choose(state, config, messages):
     emit('mac_candidates',sample_count=len(checks),checks=checks,candidates=public)
     logits, details = [0.0]*len(pool), []
     if len(pool)>1:
-        for attempt in (1,2):
-            try:
-                logits, details = await score(client,context,public,session)
-                break
-            except ContextBudgetError:
-                raise
-            except Exception as exc:
-                emit('base_scoring_error',attempt=attempt,error=str(exc))
-                if attempt==2:
-                    raise ScoringProtocolError('Base scoring failed') from exc
+        try:
+            logits, details = await score(client,context,public,session)
+
+        except ContextBudgetError:
+            raise
+        except Exception as exc:
+            emit('base_scoring_error',attempt=1,error=str(exc))
+            raise ScoringProtocolError('Base scoring failed') from exc
     grades = await evaluate(state,env,public,emit)
     values = [value(grades[c['candidate_id']]) for c in pool]
     combined = [z if f is None else z+cfg.mac_beta*f for z,f in zip(logits,values)]

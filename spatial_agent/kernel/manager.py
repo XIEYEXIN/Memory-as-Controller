@@ -103,46 +103,30 @@ class JupyterKernelManager:
                 raise RuntimeError(f"Namespace reset init failed: {result.error}")
 
     async def start(self) -> str:
-        """Start a new kernel and return its ID.
-
-        Uses a retry loop with jittered backoff: if ``wait_for_ready`` fails,
-        tear everything down, bump the ZMQ context limits, and retry.
-        Designed to handle high concurrency (24+ kernels starting at once).
-        """
-        max_attempts = 5
-        ready_timeout = 60  # seconds to wait for kernel readiness
-        for attempt in range(1, max_attempts + 1):
+        """Start once. A setup failure leaves the visual fallback available."""
+        ready_timeout = 60
+        try:
+            self._km = JupyterAsyncKM(kernel_name=self.kernel_name)
+            await self._km.start_kernel()
+            self._kc = self._km.client()
+            self._kc.start_channels()
+            await self._kc.wait_for_ready(timeout=ready_timeout)
+            return str(self._km.kernel_id)
+        except Exception as exc:
+            # Clean up failed attempt
             try:
-                self._km = JupyterAsyncKM(kernel_name=self.kernel_name)
-                await self._km.start_kernel()
-                self._kc = self._km.client()
-                self._kc.start_channels()
-                await self._kc.wait_for_ready(timeout=ready_timeout)
-                return str(self._km.kernel_id)
-            except Exception as exc:
-                # Clean up failed attempt
-                try:
-                    if self._kc is not None:
-                        self._kc.stop_channels()
-                except Exception:
-                    pass
-                try:
-                    if self._km is not None:
-                        await self._km.shutdown_kernel(now=True)
-                except Exception:
-                    pass
-                self._km = None
-                self._kc = None
-
-                if attempt < max_attempts:
-                    _bump_zmq_max_sockets()
-                    # Jittered exponential backoff to stagger concurrent starts
-                    delay = min(2 ** attempt + random.uniform(0, 2), 15)
-                    await asyncio.sleep(delay)
-                else:
-                    raise RuntimeError(
-                        f"Kernel failed to start after {max_attempts} attempts: {exc}"
-                    ) from exc
+                if self._kc is not None:
+                    self._kc.stop_channels()
+            except Exception:
+                pass
+            try:
+                if self._km is not None:
+                    await self._km.shutdown_kernel(now=True)
+            except Exception:
+                pass
+            self._km = None
+            self._kc = None
+            raise RuntimeError(f"Kernel failed to start: {exc}") from exc
 
     def set_init_code(self, code: str) -> None:
         """Store initialization code to re-inject after every kernel restart."""
