@@ -7,7 +7,7 @@ import hashlib
 import json
 import shutil
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,6 +29,7 @@ from .common import (
     digest,
 )
 from .controller import execute
+from .notool import PROFILE, direct
 from .services import services
 from .wire import ServiceFault, Wire, local_endpoint
 
@@ -94,8 +95,8 @@ def lock(folder):
 async def preflight(url, tools):
     """Check API readiness and auto-function support without starting a generation."""
     url = local_endpoint(url)
-    schemas = [convert_to_openai_tool(t) for t in tools]
-    if tuple(s["function"]["name"] for s in schemas) != TOOLS:
+    schemas = [convert_to_openai_tool(t) for t in tools or ()]
+    if tools is not None and tuple(s["function"]["name"] for s in schemas) != TOOLS:
         raise ServiceFault("Native tool set mismatch")
     async with httpx.AsyncClient(trust_env=False, timeout=60) as client:
         version = (await client.get(url.removesuffix("/v1") + "/version")).raise_for_status().json()
@@ -104,6 +105,8 @@ async def preflight(url, tools):
             m["id"] == MODEL and m.get("max_model_len") == MAX_CONTEXT for m in models
         ):
             raise ServiceFault("Expected vLLM 0.18.1, Qwen3.5-9B and context 65536")
+        if tools is None:
+            return dict(vllm=version["version"], model=MODEL, notool=PROFILE)
         body = dict(
             model=MODEL,
             max_tokens=1,
@@ -129,14 +132,14 @@ async def run(args):
     folder = ROOT / "results" / MODEL / args.benchmark / args.mode / f"seed-{args.seed}"
     scratch = ROOT / "runtime" / "media" / digest([MODEL, args.benchmark, args.mode, args.seed])[:16]
     with lock(folder):
-        async with services(url, MODEL, scratch) as tools:
+        async with nullcontext() if args.mode == "notool" else services(url, MODEL, scratch) as tools:
             live = await preflight(url, tools)
             meta = dict(
                 **live,
                 source_sha256=source_hash(),
                 mode=args.mode,
                 seed=args.seed,
-                graph_limit=GRAPH_LIMIT,
+                graph_limit=0 if tools is None else GRAPH_LIMIT,
                 cohort_sha256=digest([(c.public.qid, c.public.prompt(), c.target) for c in cases]),
             )
             protocol = folder / "protocol.json"
@@ -161,7 +164,9 @@ async def run(args):
                 service = Wire(url, trace, q, args.seed)
                 started = time.monotonic()
                 try:
-                    result = await execute(args.mode, service, tools)
+                    result = (
+                        await direct(service) if tools is None else await execute(args.mode, service, tools)
+                    )
                 except Exception as exc:
                     trace.emit("infrastructure_error", error=f"{type(exc).__name__}: {str(exc)[:500]}")
                     raise
@@ -203,7 +208,7 @@ async def run(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--benchmark", required=True, choices=BENCHMARKS)
-    ap.add_argument("--mode", choices=MODES, default="react")
+    ap.add_argument("--mode", choices=("notool", *MODES), default="react")
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--url", default="http://127.0.0.1:19860/v1")
     ap.add_argument("--limit", type=int, help="Maximum NEW cases, in frozen order")

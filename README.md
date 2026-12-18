@@ -135,3 +135,15 @@ python -m videox.run --benchmark lvbench --mode v3-fixed --seed 42
 ```
 
 结果按 `results/Qwen3.5-9B/<benchmark>/<mode>/seed-<seed>/` 隔离。配置、版本指纹和题单一致才允许续跑。每题落盘前先写临时文件，完成后原子替换。断点恢复跳过已写入题，包括强制回答失败的题。turns 统计主控决策轮，含终答、无效回复和强制收尾。groups 是已选的工具组数，calls 是这些组的工具调用项数，含参数校验失败项。repairs 记录触发恢复的轮数。评分、补采和恢复不另计动作轮。压缩轨迹保留分析字段、实际工具反馈、分数和耗时，不写 base64，临时媒体随题清理。
+
+### LVBench 四组同题评测
+
+固定题单 100 题，主种子 42。用同一台本地服务依次运行，单个方法可用 `--limit` 限制本批新增题数。进程按已提交题目续跑。
+
+```bash
+for method in notool react v3-lanes v3-fixed; do
+  python -m videox.run --benchmark lvbench --mode "$method" --seed 42
+done
+```
+
+独立 no-tool 取视频帧数和平均帧率估算时长，按整数步长从第 0 帧开始抽取，最多 64 帧，长边不超过 768 像素，JPEG 质量 90。按时序交错输入序号、秒数和图片，最后附题目和选项。无系统提示、工具、历史、字幕或音频。仅生成一次，使用与 ReAct 首轮相同的种子派生规则和温度 0.1，最多 10000 tokens。未提交合法选项计零分。此配置区别于旧版 35B 的贪心解码。
