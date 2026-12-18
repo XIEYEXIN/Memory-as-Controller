@@ -82,6 +82,15 @@
       "tools": [
         "query_segment_detail"
       ]
+    },
+    "locate-read": {
+      "category": "vision",
+      "profile": "base",
+      "entrypoint": "tools/vision/locate-read-mcp/server.py",
+      "tools": [
+        "moment_retrieve",
+        "ocr_frame_text"
+      ]
     }
   }
 }

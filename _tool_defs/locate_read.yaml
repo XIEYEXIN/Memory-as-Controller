@@ -1,0 +1,37 @@
+moment_retrieve:
+  description: >-
+    Locate a visible person, object or event from a short visual query. Searches sparse thumbnails in
+    the given interval (default whole video). Returns candidate seconds and suggested search windows
+    for query_segment_detail. A missed sample does not establish absence. No audio or subtitles.
+  backend: vlm
+  media_type: video
+  input_schema:
+    type: object
+    properties:
+      video_path: {type: string, description: Absolute video path}
+      query: {type: string, minLength: 1, description: Describe the visual target to locate}
+      start_time: {type: number, minimum: 0, default: 0, description: Start in seconds}
+      end_time: {type: number, exclusiveMinimum: 0, description: End in seconds (default video end)}
+      num_frames: {type: integer, minimum: 1, maximum: 32, default: 16, description: Number of overview samples}
+    required: [video_path, query]
+    additionalProperties: false
+ocr_frame_text:
+  description: >-
+    Read visible written text from a single video frame at time_sec using the local VLM.
+    Optionally crop first with original pixel coordinates [left, top, right, bottom].
+    Returns a transcription, not verified ground truth. Does not load external subtitles.
+  backend: vlm
+  media_type: video
+  input_schema:
+    type: object
+    properties:
+      video_path: {type: string, description: Absolute video path}
+      time_sec: {type: number, minimum: 0, description: Timestamp in seconds}
+      bbox:
+        type: array
+        items: {type: integer, minimum: 0}
+        minItems: 4
+        maxItems: 4
+        description: Optional original pixel rectangle [left, top, right, bottom]
+    required: [video_path, time_sec]
+    additionalProperties: false

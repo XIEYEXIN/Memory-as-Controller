@@ -33,6 +33,8 @@ TOOLS = (
     "diff_video_timestamps",
     "detect_camera_motion_type",
     "analyze_camera_motion",
+    "moment_retrieve",
+    "ocr_frame_text",
 )
 SYSTEM = (ROOT / "SYSTEM_PROMPT.md").read_text(encoding="utf-8")
 

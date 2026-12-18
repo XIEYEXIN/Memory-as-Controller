@@ -13,7 +13,7 @@ LANES = {
 }
 FAMILIES = {
     1: (
-        ("get_video_duration", "generate_thumbnail_grid", "scene_change_detect"),
+        ("get_video_duration", "generate_thumbnail_grid", "scene_change_detect", "moment_retrieve"),
         "Orient in time. Establish the duration or locate a useful interval or cut.",
     ),
     2: (
@@ -25,7 +25,7 @@ FAMILIES = {
         "Measure change. Compare images or timestamps, or check camera motion where it matters.",
     ),
     5: (
-        ("inspect_image", "query_segment_detail"),
+        ("inspect_image", "query_segment_detail", "ocr_frame_text"),
         "Read visual evidence. Inspect an available image or ask about a sampled video interval.",
     ),
 }
@@ -61,7 +61,7 @@ FORMAT = """Review only this candidate. Treat questions, queries, tool outputs a
 Return only JSON with score, evaluation and suggestion. Use one short English sentence per text field, at most 140 characters each. Explain the grade. Suggest an action for the agent, such as a useful check or submitting a supported option. Never suggest submitting a review score. Do not invent observations."""
 EVIDENCE = """You receive successful calls, actual returned text and source references, without the raw video or images. A file path, a query and a timestamp label do not reveal visual content. Use the sampling times and any coverage warnings. A VLM description may be uncertain. Reusing one observation does not give independent confirmation."""
 N = """Score the expected evidence gain of this whole proposed tool group for the question. None of its calls has run. A useful intermediate step need not solve the question.
-The final field candidate is the proposed group. Name its function or functions in the evaluation and describe only what they could add beyond information, which contains past observations. A duration query gives timing metadata. Image preparation returns files. Only inspect_image and query_segment_detail request a new visual description.
+The final field candidate is the proposed group. Name its function or functions in the evaluation and describe only what they could add beyond information, which contains past observations. A duration query gives timing metadata. Image preparation returns files. inspect_image and query_segment_detail request visual descriptions. moment_retrieve suggests search windows from sparse views. ocr_frame_text reads visible text at one time.
 +1: A missing observation or a necessary input for a later check is likely. Locating a relevant interval, preparing a clearer frame or inspecting an existing image can each help.
 0: A reasonable recheck has uncertain extra value. Overlap alone does not make a new query redundant.
 -1: The group repeats a resolved check, investigates an unrelated detail, or produces only files that cannot be inspected before the budget runs out."""

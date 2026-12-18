@@ -2,7 +2,7 @@
 
 这些消息来自本分支原生执行图。离线导出使用合成视频、脚本回复及示意分数。文件根目录替换成 /example，评审内容仅用于展示字段位置。未使用测试集标签。每节按 HTTP messages 顺序列出，保留临时消息、工具调用 ID 及真实反馈。
 
-主控请求通过 tools 字段携带 [12 个函数的完整参数定义](TOOLS.md)。主控回复示例中的 arguments 是 JSON 字符串。工具调用经 Qwen 模板和原生解析器转换，模型不需要书写调用 ID。文字中的 Answer: X 是正常终答。评审输出和基础分 JSON 均不发送给工具执行器。
+主控请求通过 tools 字段携带 [14 个函数的完整参数定义](TOOLS.md)。主控回复示例中的 arguments 是 JSON 字符串。工具调用经 Qwen 模板和原生解析器转换，模型不需要书写调用 ID。文字中的 Answer: X 是正常终答。评审输出和基础分 JSON 均不发送给工具执行器。
 
 ## 1. ReAct 与两个 MaC 共用的主控
 
@@ -12,7 +12,7 @@
 <details>
 <summary>01 · ReAct 首轮</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=0.1，最大输出 10000 tokens。
 **system**
 
@@ -130,7 +130,7 @@ Answer: X
 <details>
 <summary>02 · 一组两个工具执行完毕后的 ReAct</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=0.1，最大输出 10000 tokens。
 **system**
 
@@ -310,7 +310,7 @@ I will inspect the evidence.
 <details>
 <summary>03 · ReAct 收到图片描述与区间反馈后的完整上下文</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=0.1，最大输出 10000 tokens。
 **system**
 
@@ -581,7 +581,7 @@ Answer: A
 <details>
 <summary>04 · 两版 MaC 首轮首项</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=0.0，最大输出 10000 tokens。
 **system**
 
@@ -699,7 +699,7 @@ Answer: X
 <details>
 <summary>05 · 带两组已选评价的主控首项</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=0.0，最大输出 10000 tokens。
 **system**
 
@@ -976,7 +976,7 @@ Pre-execution review of the selected tool group above. These opinions may be mis
 <details>
 <summary>06 · v3-lanes 补采位置 1</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=1.0，最大输出 10000 tokens。
 **system**
 
@@ -1266,7 +1266,7 @@ If there is no useful alternative, output only NO_ALTERNATIVE without tool calls
 <details>
 <summary>07 · v3-lanes 补采位置 2</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=1.0，最大输出 10000 tokens。
 **system**
 
@@ -1556,7 +1556,7 @@ If there is no useful alternative, output only NO_ALTERNATIVE without tool calls
 <details>
 <summary>08 · v3-lanes 补采位置 3</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=1.0，最大输出 10000 tokens。
 **system**
 
@@ -1846,7 +1846,7 @@ If there is no useful alternative, output only NO_ALTERNATIVE without tool calls
 <details>
 <summary>09 · v3-lanes 补采位置 4</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=1.0，最大输出 10000 tokens。
 **system**
 
@@ -2136,7 +2136,7 @@ If there is no useful alternative, output only NO_ALTERNATIVE without tool calls
 <details>
 <summary>10 · v3-lanes 补采位置 5</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=1.0，最大输出 10000 tokens。
 **system**
 
@@ -2426,7 +2426,7 @@ If there is no useful alternative, output only NO_ALTERNATIVE without tool calls
 <details>
 <summary>11 · v3-fixed 补采位置 1</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=1.0，最大输出 10000 tokens。
 **system**
 
@@ -2705,7 +2705,7 @@ Pre-execution review of the selected tool group above. These opinions may be mis
 Propose a materially different native reply for the SAME next turn. Earlier proposals have not run and supply no observations or files. A wording change alone is insufficient.
 Use the original tool interface. Calls in one reply must be independent and executable now. Wait for actual results before using their paths in a later turn.
 Orient in time. Establish the duration or locate a useful interval or cut.
-Every call in this reply must use one of: get_video_duration, generate_thumbnail_grid, scene_change_detect. Do not submit an answer.
+Every call in this reply must use one of: get_video_duration, generate_thumbnail_grid, scene_change_detect, moment_retrieve. Do not submit an answer.
 Unexecuted proposals: [{"final_answer":"A"}]
 If there is no useful alternative, output only NO_ALTERNATIVE without tool calls.
 ```
@@ -2716,7 +2716,7 @@ If there is no useful alternative, output only NO_ALTERNATIVE without tool calls
 <details>
 <summary>12 · v3-fixed 补采位置 2</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=1.0，最大输出 10000 tokens。
 **system**
 
@@ -3006,7 +3006,7 @@ If there is no useful alternative, output only NO_ALTERNATIVE without tool calls
 <details>
 <summary>13 · v3-fixed 补采位置 3</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=1.0，最大输出 10000 tokens。
 **system**
 
@@ -3296,7 +3296,7 @@ If there is no useful alternative, output only NO_ALTERNATIVE without tool calls
 <details>
 <summary>14 · v3-fixed 补采位置 4</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=1.0，最大输出 10000 tokens。
 **system**
 
@@ -3586,7 +3586,7 @@ If there is no useful alternative, output only NO_ALTERNATIVE without tool calls
 <details>
 <summary>15 · v3-fixed 补采位置 5</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=1.0，最大输出 10000 tokens。
 **system**
 
@@ -3865,7 +3865,7 @@ Pre-execution review of the selected tool group above. These opinions may be mis
 Propose a materially different native reply for the SAME next turn. Earlier proposals have not run and supply no observations or files. A wording change alone is insufficient.
 Use the original tool interface. Calls in one reply must be independent and executable now. Wait for actual results before using their paths in a later turn.
 Read visual evidence. Inspect an available image or ask about a sampled video interval.
-Every call in this reply must use one of: inspect_image, query_segment_detail. Do not submit an answer.
+Every call in this reply must use one of: inspect_image, query_segment_detail, ocr_frame_text. Do not submit an answer.
 Unexecuted proposals: [{"final_answer":"A"},{"tool_calls":[{"arguments":{"file_path":"/example/clip.mp4"},"name":"get_video_duration"}]}]
 If there is no useful alternative, output only NO_ALTERNATIVE without tool calls.
 ```
@@ -3886,7 +3886,7 @@ T=0.1，最大输出 4096 tokens。
 
 ```text
 Score the expected evidence gain of this whole proposed tool group for the question. None of its calls has run. A useful intermediate step need not solve the question.
-The final field candidate is the proposed group. Name its function or functions in the evaluation and describe only what they could add beyond information, which contains past observations. A duration query gives timing metadata. Image preparation returns files. Only inspect_image and query_segment_detail request a new visual description.
+The final field candidate is the proposed group. Name its function or functions in the evaluation and describe only what they could add beyond information, which contains past observations. A duration query gives timing metadata. Image preparation returns files. inspect_image and query_segment_detail request visual descriptions. moment_retrieve suggests search windows from sparse views. ocr_frame_text reads visible text at one time.
 +1: A missing observation or a necessary input for a later check is likely. Locating a relevant interval, preparing a clearer frame or inspecting an existing image can each help.
 0: A reasonable recheck has uncertain extra value. Overlap alone does not make a new query redundant.
 -1: The group repeats a resolved check, investigates an unrelated detail, or produces only files that cannot be inspected before the budget runs out.
@@ -4414,7 +4414,7 @@ Return only JSON with score, evaluation and suggestion. Use one short English se
 <details>
 <summary>19 · 规范动作后缀</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=0，最大输出 1 tokens。
 **system**
 
@@ -4710,7 +4710,7 @@ For a final answer use {"final_answer":"LETTER"}. Use the original question and 
 <details>
 <summary>20 · 规范动作后缀</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=0，最大输出 1 tokens。
 **system**
 
@@ -5008,7 +5008,7 @@ For a final answer use {"final_answer":"LETTER"}. Use the original question and 
 <details>
 <summary>21 · 空候选池后的一次重提</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=0.5，最大输出 10000 tokens。
 **system**
 
@@ -5136,7 +5136,7 @@ Give one revised native reply now. Use independent tool calls with available inp
 <details>
 <summary>22 · 全负分工具组后的一次重提</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=0.5，最大输出 10000 tokens。
 **system**
 
@@ -5264,7 +5264,7 @@ Give one revised native reply now. Use independent tool calls with available inp
 <details>
 <summary>23 · 全负分答案后的一次重提</summary>
 
-工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。
+工具列表见 [14 个函数的完整 schema](TOOLS.md)。
 T=0.5，最大输出 10000 tokens。
 **system**
 

@@ -80,7 +80,7 @@ class Mock:
         if path == "/version":
             return {"version": "0.18.1"}
         if path == "/v1/chat/completions/render":
-            assert data["tool_choice"] == "auto" and len(data["tools"]) == 12
+            assert data["tool_choice"] == "auto" and len(data["tools"]) == 14
             return {"token_ids": [1, 2]}
         if path == "/v1/models":
             return dict(data=[dict(id=MODEL, max_model_len=65536)])
@@ -112,6 +112,13 @@ class Mock:
             if self.corrupt == "row":
                 rows[-1] = {}
             extra = dict(prompt_logprobs=rows, prompt_token_ids=ids)
+        elif "response_format" in data and isinstance(last, list):
+            role = "vlm"
+            output, finish = (
+                self.vision.pop(0)
+                if self.vision
+                else (dict(content='{"matches":[2],"evidence":"A red square is visible."}'), "stop")
+            )
         elif "response_format" in data:
             from videox.prompts import RUBRICS
 

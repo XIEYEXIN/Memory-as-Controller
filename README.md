@@ -1,25 +1,32 @@
 # VideoXAgent · ReAct 与 MaC v3
 
-本分支在 [VideoXAgent 原生代码 c707639](https://github.com/go-agent-x/VideoXAgent/tree/c7076397fb89ef5819085e144ad8454dabe2430d) 上保留 DeepAgents、LangGraph 与 MCP 接口。主控只使用文字，视觉工具读取视频或图片。三种方法共用同一套 12 个函数、题目、主系统提示、预算和执行器。默认 Qwen3.5-9B Instruct，关闭思考模式。
+本分支在 [VideoXAgent 原生代码 c707639](https://github.com/go-agent-x/VideoXAgent/tree/c7076397fb89ef5819085e144ad8454dabe2430d) 上保留 DeepAgents、LangGraph 与 MCP 接口。主控只使用文字，视觉工具读取视频或图片。三种方法共用同一套 14 个函数、题目、主系统提示、预算和执行器。默认 Qwen3.5-9B Instruct，关闭思考模式。
 
 - [首轮完整模型输入](docs/QWEN.md) 包括 Qwen 聊天模板、原生工具定义、系统提示、示意题和回答起始位置。
 - [逐轮提示词、评审、恢复、预算和摘要](docs/PROMPTS.md) 按请求顺序展开每一轮的全部角色消息。评审有完整输出 schema。
-- [12 个工具的入参、实际返回、视觉模型提示词](docs/TOOLS.md) 说明每个 JSON 字段怎样传给下一步。
+- [14 个工具的入参、实际返回、视觉模型提示词](docs/TOOLS.md) 说明每个 JSON 字段怎样传给下一步。
 - [验证记录与适用范围](docs/VALIDATION.md) 区分接口验证、真实模型短验证及尚未验证的部分。
+
+## 按需视觉输入
+
+主控和 N、G、S 的请求始终是文字。工具返回的秒数、图像路径和视觉描述随历史传递。初始帧不进入提案、基础打分、评审或恢复请求。
+
+- `moment_retrieve(video_path, query)` 在请求区间内均匀抽取最多 32 张小图，默认 16 张，长边上限 384。视觉模型返回最多三个样本编号，程序映射为对应秒数和邻近搜索窗口。可将窗口交给 `query_segment_detail` 复查。采样漏检不能证明目标不存在。
+- `ocr_frame_text(video_path, time_sec)` 读取一个时刻的画面，可用原图像素框 `bbox` 先裁剪再转写。两项扩展各使用一次本地 Qwen 视觉请求，沿用工具的解码种子和输出上限。未加载上游的 CLIP、Moment-DETR 或 PaddleOCR。
 
 ## 1. 原生 ReAct
 
 视频路径、问题与选项 → 主控先规划再决定动作 → 一条回复含一组工具调用或一个答案 → MCP 分别执行所选调用 → 各项的工具消息交回主控 → 继续或以 `Answer: X` 收尾。
 
-- 主控首轮就看见原题、所有选项、视频的绝对路径、12 个工具定义、三阶段调查策略。它可以在调用前写一段计划，后续按反馈修订。没有额外的开头规划请求，没有 Jupyter、Python 表达式或持久变量。
+- 主控首轮就看见原题、所有选项、视频的绝对路径、14 个工具定义、三阶段调查策略。它可以在调用前写一段计划，后续按反馈修订。没有额外的开头规划请求，没有 Jupyter、Python 表达式或持久变量。
 - 原生主控可以在一条 assistant 回复中携带多个 OpenAI `tool_calls`。这些调用共享执行前状态，LangGraph 分发给各个工具，等实际结果返回后才进入下一轮。某项失败不撤销已成功的同组调用。模型希望利用本组返回的文件时必须等到下一轮。
 - 例如首轮可同时取视频时长和抽帧。若返回 `{"output_path":"/example/frame.jpg"}`，下一轮将实际字符串 `"/example/frame.jpg"` 作为 `inspect_image.image_path`。多帧取 `output_paths` 数组供 `concat_images.image_paths`，再把合成图的路径交给读图工具。文件名和时间本身不证明画面内容。
 - 主控回复带工具时按工具组处理。无工具时判断末行的单个合法选项，支持 `Answer: A`、单独的字母、常见 Markdown 加粗和括号。只接受该题实际存在的选项。无独立 ReturnAnswer 工具。
-- 仅 `inspect_image`、`query_segment_detail` 发起视觉模型请求。前者读取一张已生成的图片，后者按照指定秒数抽样，最多 32 帧，逐帧标注实际采样时间。模型返回直接观察、回答和不确定性。其他工具在本地处理媒体，不需要常驻的 SAM3、DA3 或外部 API。
+- `inspect_image`、`query_segment_detail` 发起视觉模型请求。前者读取一张已生成的图片，后者按照指定秒数抽样，最多 32 帧，逐帧标注实际采样时间。模型返回直接观察、回答和不确定性。其余非视觉模型工具在本地处理媒体，不需要常驻的 SAM3、DA3 或外部 API。
 
 ### 与上游和历史配置的差异
 
-上游目录含 43 个 MCP 服务、71 个函数。这里沿用本机原有的 10 函数轻量配置，加入同服务内的直接时间帧差与区间相机运动，共 10 个服务、12 个函数。保留原生图与预算中间件。关掉文件系统、待办列表、子智能体等通用工具。沿用存档中的轻量视觉版系统提示，移除对音频、字幕、场景描述等已关闭功能的推荐。更新工具字段描述和样本路径约束。
+上游目录含 43 个 MCP 服务、71 个函数。这里沿用本机原有的 10 函数轻量配置，加入同服务内的直接时间帧差与区间相机运动，再加两个本地视觉扩展，共 11 个服务、14 个函数。保留原生图与预算中间件。关掉文件系统、待办列表、子智能体等通用工具。沿用存档中的轻量视觉版系统提示，移除对音频、字幕、场景描述等已关闭功能的推荐。更新工具字段描述和样本路径约束。
 
 ReAct 的主控温度采用 0.1，以便随机解码。旧 35B 配置使用过 0。原批处理器的 API 重试与连续五次工具失败中断未启用。原系统提示限制连续调用同一个工具五次，这条是文字指导。三种方法均按下方统一的执行、错误与收尾规则处理。这里复现的是原生接口与控制流程，未复现原论文全部模型、工具和分数。
 
@@ -38,11 +45,11 @@ ReAct 的主控温度采用 0.1，以便随机解码。旧 35B 配置使用过 0
 | 位置 | 方向 | 可调用函数 |
 | --- | --- | --- |
 | 1 | 原生首项 | 任意工具组或答案 |
-| 2 | 时间定位 | get_video_duration、generate_thumbnail_grid、scene_change_detect |
+| 2 | 时间定位 | get_video_duration、generate_thumbnail_grid、scene_change_detect、moment_retrieve |
 | 3 | 准备视图 | extract_frame、spatial_crop、concat_images |
 | 4 | 自由选择 | 任意工具组或答案 |
 | 5 | 变化与运动 | diff_two_frames、diff_video_timestamps、detect_camera_motion_type、analyze_camera_motion |
-| 6 | 读取画面 | inspect_image、query_segment_detail |
+| 6 | 读取画面 | inspect_image、query_segment_detail、ocr_frame_text |
 
 一条回复如果包含三次调用，它占一个候选，整组评分，选中后全部执行。不会拆成三个候选。去重保留调用顺序，补齐工具 schema 声明的默认值，统一相等的整型数值，去掉调用 ID 和计划。最终仍执行模型原始调用。参数格式合法但缺参的提案可以进入 G 检查，选中后由同一校验器返回具体错误。固定方向越界、不可解析的调用、截断和越界答案不入池。
 

@@ -31,7 +31,7 @@ def fence(x, kind="text"):
 def request(body):
     content = []
     if body.get("tools"):
-        content.append("工具列表见 [12 个原生函数的完整 schema](TOOLS.md)。")
+        content.append("工具列表见 [14 个函数的完整 schema](TOOLS.md)。")
     content.append("T={}，最大输出 {} tokens。".format(body["temperature"], body["max_tokens"]))
     for item in body["messages"]:
         label = item["role"]
@@ -74,7 +74,7 @@ async def render():
 
 这些消息来自本分支原生执行图。离线导出使用合成视频、脚本回复及示意分数。文件根目录替换成 /example，评审内容仅用于展示字段位置。未使用测试集标签。每节按 HTTP messages 顺序列出，保留临时消息、工具调用 ID 及真实反馈。
 
-主控请求通过 tools 字段携带 [12 个函数的完整参数定义](TOOLS.md)。主控回复示例中的 arguments 是 JSON 字符串。工具调用经 Qwen 模板和原生解析器转换，模型不需要书写调用 ID。文字中的 Answer: X 是正常终答。评审输出和基础分 JSON 均不发送给工具执行器。
+主控请求通过 tools 字段携带 [14 个函数的完整参数定义](TOOLS.md)。主控回复示例中的 arguments 是 JSON 字符串。工具调用经 Qwen 模板和原生解析器转换，模型不需要书写调用 ID。文字中的 Answer: X 是正常终答。评审输出和基础分 JSON 均不发送给工具执行器。
 
 ## 1. ReAct 与两个 MaC 共用的主控
 
@@ -112,10 +112,10 @@ async def render():
             schemas = first["tools"]
             tool_doc = """# 工具与视觉模型
 
-每个函数保留原生 MCP 名称，下面展示实际绑定给主控的全部 tools 参数及每个工具的一次输入输出。调用示例来自 4.2 秒合成视频。图像与视频均由对应 MCP 真正读取，视觉语言模型的回答由脚本构造。每节的示例输出只展示一次成功调用，错误时返回 success=false、error 及可用诊断。
+12 个原生函数和两个本地视觉扩展共用 MCP 接口，下面展示实际绑定给主控的全部 tools 参数及每个工具的一次输入输出。调用示例来自 4.2 秒合成视频。图像与视频均由对应 MCP 真正读取，视觉语言模型的回答由脚本构造。每节的示例输出只展示一次成功调用，错误时返回 success=false、error 及可用诊断。
 
 """
-            tool_doc += section("主控和基础分共用的 12 个 tools", fence(schemas))
+            tool_doc += section("主控和基础分共用的 14 个 tools", fence(schemas))
             mock.__init__()
             mock.scripts = [stage1(q), stage2, answer()]
             result, events = await play("react", url, tools, q)
@@ -147,6 +147,32 @@ async def render():
                 "\n指定时间列表实际采样窗口与请求区间不同时，query_segment_detail 在总时长后额外加入以下一句。"
                 + fence("Frame sampling window: <start> - <end>.")
             )
+            mock.__init__()
+            mock.vision = [
+                (dict(content='{"matches":[2],"evidence":"A red square is visible."}'), "stop"),
+                (dict(content="NO_TEXT"), "stop"),
+            ]
+            mock.scripts = [
+                calls(("moment_retrieve", dict(video_path=q.video, query="a red square", num_frames=3))),
+                calls(("ocr_frame_text", dict(video_path=q.video, time_sec=2.1))),
+                answer(),
+            ]
+            _, events = await play("react", url, tools, q)
+            arguments = {c["id"]: c["args"] for row in events.get("selected") for c in row["calls"]}
+            tool_doc += (
+                "\n## 按需定位与读字扩展\n两项均只将文字结果交回主控。定位样本编号由程序映射到秒数。\n"
+            )
+            for row, body in zip(events.get("tool_result"), mock.bodies("vlm"), strict=True):
+                assert row["status"] == "success"
+                tool_doc += section(
+                    row["name"],
+                    "**arguments**"
+                    + fence(arguments[row["call_id"]])
+                    + "**tool**"
+                    + fence(row["feedback"])
+                    + "**VLM**"
+                    + request(body),
+                )
             front += """\n## 2. MaC 的主控与补采
 
 每个展开项都含共同前缀。最近两组已选工具的评价只临时插入实际工具反馈之后。示例里两轮工具均已执行。每个备选提示只包含同一轮尚未执行的候选动作。T=1 的补采允许单独回复 NO_ALTERNATIVE。

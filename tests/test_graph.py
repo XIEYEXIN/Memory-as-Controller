@@ -63,16 +63,18 @@ def stage2(body):
     )
 
 
-async def test_all_twelve(rig):
+async def test_all_original_tools(rig):
     m, url, tools, q = rig
     m.scripts = [stage1(q), stage2, answer()]
     result, t = await play("react", url, tools, q)
     assert (result["calls"], result["groups"], result["turns"]) == (12, 2, 3)
     assert result["answer"] == "A"
     feedback = t.get("tool_result")
-    assert sorted(item["name"] for item in feedback) == sorted(TOOLS)
+    assert sorted(item["name"] for item in feedback) == sorted(TOOLS[:12])
     assert not [(i["name"], i["feedback"].get("error")) for i in feedback if i["status"] != "success"]
     assert len(m.bodies("vlm")) == 2
+    grid = feedback[2]["feedback"]
+    assert grid["thumbnail_count"] == len(grid["timestamps"]) == 3
     assert feedback[7]["feedback"]["frames_sampled"] == 3
     assert [b["seed"] for b in m.bodies("vlm")] == [q.seed(42, 1, "tool", 7), q.seed(42, 2, "tool", 3)]
     assert [
@@ -107,6 +109,12 @@ async def test_proposals_and_selected_history_only(mode, rig):
     result, t = await play(mode, url, tools, q)
     assert (result["turns"], result["calls"], result["answer"]) == (2, 2, "A")
     assert [i["name"] for i in t.get("tool_result")] == [duration(q)[0], extract(q)[0]]
+    for role in ("planner", "base", "N", "G", "S"):
+        for body in m.bodies(role):
+            assert all(
+                msg.get("content") is None or isinstance(msg["content"], str) for msg in body["messages"]
+            )
+            assert "base64," not in canonical(body)
     assert len(m.bodies("base")) == 4 and len(m.bodies("S")) == 2
     assert len(m.bodies("N")) == len(m.bodies("G")) == 3
     assert len(set(b["prefix_sha256"] for b in t.get("base"))) == 1
@@ -424,3 +432,45 @@ async def test_partial_extract_only_actual_frames_and_report_all_errors(rig):
     assert n["information"][0] == s["information"][0]
     assert n["information"][0]["feedback"]["timestamps"] == [0.0]
     assert n["information"][0]["feedback"]["extracted_count"] == 1
+
+
+async def test_locate_and_read_text_only(rig):
+    m, url, tools, q = rig
+    m.scripts = [
+        calls(("moment_retrieve", dict(video_path=q.video, query="a red square", num_frames=3))),
+        lambda body: calls(
+            (
+                "ocr_frame_text",
+                dict(
+                    video_path=q.video,
+                    time_sec=prior_results(body)[0]["suggested_windows"][0]["time_sec"],
+                    bbox=[0, 0, 100, 100],
+                ),
+            )
+        ),
+        answer(),
+    ]
+    r, t = await play("react", url, tools, q)
+    rows = t.get("tool_result")
+    assert r["answer"] == "A" and [v["status"] for v in rows] == ["success", "success"]
+    assert rows[0]["feedback"]["suggested_windows"] == [
+        dict(sample_id=2, time_sec=2.1, start_time=0.7, end_time=3.5)
+    ]
+    assert rows[1]["feedback"]["frame_timestamps"] == [2.1]
+    assert all(isinstance(msg["content"], str) for b in m.bodies("planner") for msg in b["messages"])
+    assert "base64" not in canonical(t.events)
+
+
+async def test_bad_locate_and_crop(rig):
+    m, url, tools, q = rig
+    m.vision = [(dict(content='{"matches":[55],"evidence":"bad"}'), "stop")]
+    m.scripts = [
+        calls(
+            ("moment_retrieve", dict(video_path=q.video, query="red", num_frames=2)),
+            ("ocr_frame_text", dict(video_path=q.video, time_sec=0, bbox=[0, 0, 999, 999])),
+        ),
+        answer(),
+    ]
+    r, t = await play("react", url, tools, q)
+    assert r["answer"] == "A" and len(m.bodies("vlm")) == 1
+    assert all(row["status"] == "error" for row in t.get("tool_result"))

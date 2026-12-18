@@ -6,7 +6,7 @@ from _base.call_scope import call_seed
 from videox.common import MARGIN, MAX_CONTEXT, THINK, VLM_OUTPUT
 
 
-async def inspect_frames(endpoint, model, content):
+async def inspect_frames(endpoint, model, content, *, schema=None):
     result = dict(
         response="",
         finish_reason=None,
@@ -27,6 +27,10 @@ async def inspect_frames(endpoint, model, content):
             count = check.json()["count"]
             if count + VLM_OUTPUT + MARGIN > MAX_CONTEXT:
                 raise ValueError(f"Vision context overflow: {count} input + {VLM_OUTPUT} output + {MARGIN}")
+            if schema is not None:
+                fields["response_format"] = dict(
+                    type="json_schema", json_schema=dict(name="localize", strict=True, schema=schema)
+                )
             response = await client.post(
                 endpoint,
                 json=dict(**fields, temperature=0.2, seed=call_seed(), max_tokens=VLM_OUTPUT, stream=False),

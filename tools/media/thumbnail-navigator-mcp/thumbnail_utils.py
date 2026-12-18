@@ -194,23 +194,24 @@ def calculate_timestamps(
     if duration <= 0:
         raise ValueError(f"Invalid time range: {start_time}s to {end_time}s")
 
-    # Auto-calculate interval if not specified
-    if interval is None:
+    automatic = interval is None
+    limit = min(64, max_thumbnails) if automatic else 64
+    if automatic:
         interval = max(1.0, duration / max_thumbnails)
 
     # Generate timestamps
     timestamps = []
     t = start_time
     while t < end_time:
-        if len(timestamps) >= 64:
-            if end_time - t < 1e-8:
+        if len(timestamps) >= limit:
+            if automatic or end_time - t < 1e-8:
                 break
             raise ValueError('Grid exceeds 64 samples. Increase interval or narrow the time range.')
         timestamps.append(t)
         t += interval
 
     # Always include a frame near the end if we have room
-    if 0 < len(timestamps) < 64 and (end_time - timestamps[-1]) > interval * 0.5:
+    if 0 < len(timestamps) < limit and (end_time - timestamps[-1]) > max(0.1, interval * 0.5):
         timestamps.append(end_time - 0.1)  # Slightly before end to avoid edge issues
 
     return timestamps, interval

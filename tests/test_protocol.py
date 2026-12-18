@@ -88,3 +88,16 @@ def test_no_media_and_local_endpoints(tmp_path):
 def test_single_final_option(s):
     assert parse(native(body=s), Q, SPECS).action == dict(final_answer="A")
     assert parse(native(body=s), Q, SPECS, forced=True).action == dict(final_answer="A")
+
+
+def test_grid_respects_auto_limit():
+    import runpy
+
+    from videox.common import ROOT
+
+    module = runpy.run_path(str(ROOT / "tools/media/thumbnail-navigator-mcp/thumbnail_utils.py"))
+    sample = module["calculate_timestamps"]
+    for duration, limit in [(2540.05, 16), (4.2, 3), (120, 1), (0.12, 8), (3600, 64)]:
+        ticks, _ = sample(0, duration, interval=None, max_thumbnails=limit)
+        assert 1 <= len(ticks) <= limit
+        assert sorted(set(ticks)) == ticks and 0 <= ticks[0] <= ticks[-1] < duration
