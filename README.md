@@ -8958,3 +8958,27 @@ Illustrative pixel box only; use observed coordinates. Show the returned result_
 ````
 
 </details>
+
+## 多卡部署与断点续测（SpatialClaw，OSI-Bench）
+
+以下是服务器本地调度的实现说明。调度器、环境、权重和结果留在数据盘。新机器需要按下列步骤设置，本仓库不会自动创建 tmux 队列。
+
+1. 在同一数据盘分别建立四个 worktree，使用 spatial/fresh-notool、spatial/react、spatial/v3-lanes、spatial/v3-fixed。记录确切提交与输入哈希。由 v3-fixed 的 `python protocol/prepare.py osibench --out work_dir/configs` 生成配置。检查固定题单 SHA256 为 `e519f4bb34625fc44b350f5c010d446170e44df27024be4c97b91b1f34f29253`，核对控制器、variant、decode_seed、mac_seed 和题序。按 42、43、44 排，每个种子依次 no-tool、ReAct、lanes、fixed。
+2. 隔离 Agent/Jupyter、vLLM 0.18.1 和视觉工具环境。四卡时一张常驻 SAM3.1 与 DA3，三张各跑一个 Qwen3.5-9B 服务，每服务单题并发。各组独立本地模型端口、工具代理端口、注册目录、工作目录和结果锁。代理只转发到经身份和 GPU 校验的本机工具后端，保留请求、错误和返回，不做重试。每组 SPATIAL_PAIRED_TOOL_URL 指向自己的代理，工具 VLM 指向自己的模型。定期检查共享后端显存与排队延迟。
+3. 每张空卡用 nvidia-smi 连续检查两次，间隔约 12 秒，要求无计算进程、显存占用低于 100 MiB、利用率为零。检查用户总额度，启动前再次核验。模型参数示例如下，先按本机显存验证，保留单请求和原有输出预算。
+
+```bash
+CUDA_VISIBLE_DEVICES="$GPU" "$VLLM_PYTHON" -m vllm.entrypoints.openai.api_server \
+  --host 127.0.0.1 --port "$PORT" --model "$MODEL_DIR" --served-model-name Qwen3.5-9B \
+  --dtype bfloat16 --attention-backend FLASH_ATTN --mm-encoder-attn-backend FLASH_ATTN \
+  --enable-prefix-caching --max-model-len 65536 --max-num-seqs 1 \
+  --max-num-batched-tokens 4224 --long-prefill-token-threshold 2112 \
+  --no-async-scheduling --gpu-memory-utilization 0.64 --enforce-eager \
+  --mm-processor-cache-gb 0 --limit-mm-per-prompt '{"image":64,"video":0}' \
+  --default-chat-template-kwargs '{"enable_thinking":false}'
+```
+
+4. 运行仓库测试和 SPATIAL_TEST_KERNEL=1 的真实内核测试。每组先实测 SAM3、DA3、带图双候选基础分和结构化 N/G/S。核对公共前缀、规范动作后缀边界、真实 token ID 与逐 token logprob。图像占位符的显示解码异常只能在显示层处理。可选的本地 /tokenize 预处理缓存须在同一引擎对比开关前后的 token、概率及延时，任何偏差就停用。禁止缓存生成答案或跳过重复动作。
+5. 用 tmux 持久化调度，逐题检查两端健康。故障时暂停分配，重建自己的服务并复检。原工作目录、原冻结配置用 `--concurrency 1 --resume` 续跑，核验已提交及终态失败 ID 不重复，后者计零。新题自动接续，最后释放自己的进程。轨迹不存 base64 和公共前缀全量概率。
+
+已有 server128 实例先查看数据盘下 spatialclaw/osi/README.md、osi/overview.csv 和 `tmux -L osi ls`。在同机接手时不要启动第二套调度器。共享工具、分词缓存和进程接管属于本地部署层，不修改控制器逻辑。
