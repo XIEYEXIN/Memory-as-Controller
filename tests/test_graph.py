@@ -515,3 +515,26 @@ async def test_review_overflow_only_removes_media_before_inference(rig, monkeypa
     assert json.loads(body["messages"][-1]["content"])["information"][0]["feedback"]["output_path"]
     event = next(e for e in t.get("model") if e["role"] == "S")
     assert event["image_count"] == 0 and event["image_context_overflow"] == 65500
+
+
+async def test_evidence_limits_by_action_turn(rig):
+    m, url, tools, q = rig
+    first = calls(extract(q, 0.1), extract(q, 0.3))
+    second = calls(extract(q, 0.5), ("extract_frame", dict(video_path=q.video, time_points=[0.7, 0.9])))
+    third = calls(extract(q, 1.1))
+    for action in (first, second, third, calls(duration(q)), answer()):
+        m.scripts.extend([action] + no(5))
+    _, trace = await play("v3-lanes", url, tools, q)
+    assert [e["attached"] for e in trace.get("review_media")] == [0, 2, 2, 3, 3]
+    assert trace.get("review_media")[-1]["skipped_turns"] == {"2": "image_limit"}
+    for axis in ("N", "S"):
+        msgs = m.bodies(axis)[-1]["messages"]
+        parts = msgs[1]["content"]
+        assert [part["text"].split("turn ")[1][0] for part in parts if part["type"] == "text"] == [
+            "1",
+            "1",
+            "3",
+        ]
+        assert sum(part["type"] == "image_url" for part in parts) == 3
+        assert [row["turn"] for row in json.loads(msgs[-1]["content"])["information"]][:5] == [1, 1, 2, 2, 3]
+    assert "base64," not in canonical(trace.events)
