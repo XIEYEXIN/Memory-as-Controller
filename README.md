@@ -147,3 +147,45 @@ done
 ```
 
 独立 no-tool 取视频帧数和平均帧率估算时长，按整数步长从第 0 帧开始抽取，最多 64 帧，长边不超过 768 像素，JPEG 质量 90。按时序交错输入序号、秒数和图片，最后附题目和选项。无系统提示、工具、历史、字幕或音频。仅生成一次，使用与 ReAct 首轮相同的种子派生规则和温度 0.1，最多 10000 tokens。未提交合法选项计零分。此配置区别于旧版 35B 的贪心解码。
+
+## 多卡快速部署与恢复（四组同题）
+
+四个方法共用一份冻结题单和视觉输入文件。只在不同方法之间并行。每张空卡运行一个本地 vLLM 服务，一个方法一次处理一题，主控、视觉工具和评审共用本服务。CPU 常驻 MCP 子进程跨题复用，按题清理临时媒体。这里不需要 SpatialClaw 的 SAM3 或 DA3 服务。不要给模型请求加重试，也不要缓存生成结果、并行改写逐次提案或降低预算。
+
+### 准备
+
+- 在数据盘建立独立工作树、缓存、日志和结果目录，记录 git rev-parse HEAD。把主环境和 ffprobe 放进 PATH，按上文安装锁定依赖。VLLM_PYTHON 指向独立 vLLM 0.18.1 的 Python，MODEL_DIR 指向本地 Qwen3.5-9B。以下从项目根目录执行。
+- Video-MME long 使用 lmms-lab/Video-MME 的 ead1408f75b618502df9a1d8e0950166bf0a2a0b 版本。读取 videomme/test-00000-of-00001.parquet，按 duration 等于 long 过滤并重置行号，900 行中取 `sorted(random.Random(42).sample(range(900), 100))`。100 个 question_id 用换行连接且末尾无换行，SHA256 应为 `582fca60e9b82dee1e6030267bc52dea12fea8ec0b78583e46072007e593d58b`。只需 93 个原始视频，可从分卷 ZIP 读取中央目录后按范围下载目标成员，校验 CRC、解码和绝对路径。关闭外部字幕和音频。
+- 在 data/crossbench/videomme-long 下，manifest.json 包含 benchmark 与 samples，各项提供 question_id、video_path、query、options、answer_index（从零开始）。cohort.json 为按序的 question_id 和 Question.prompt() 列表。答案只供本地离线评分。LVBench 使用自己的冻结题单，禁止混用两份输入。
+
+```bash
+export BENCH=videomme-long  # 使用 LVBench 时改为 lvbench
+python -m pytest -q
+python -m scripts.render_prompts --check
+python -m videox.run --benchmark "$BENCH" --check
+"$VLLM_PYTHON" scripts/check_cli.py
+"$VLLM_PYTHON" scripts/check_qwen.py "$MODEL_DIR" runtime/schemas.json --check
+```
+
+### 调度与加速
+
+1. 用 tmux 和调度锁保持单个队列。每隔十几秒按 GPU UUID 检查占用，连续两次无进程、低于 100 MiB 且利用率为零再分配。避开其他队列预留卡。遵守 scripts/serve.sh 的用户总卡数和显存保护。每卡使用独立端口和日志，启动前再次检查。每个工作进程只终止自己创建的服务。
+2. 每个方法冻结同一提交、环境版本、参数和题单哈希。服务保留 BF16、双 FLASH_ATTN、65536 上下文、前缀缓存、qwen3_coder 自动解析、Instruct 和原生 seed。服务就绪后验证 /health、版本、工具渲染与真实调用。以下两个终端使用相同 PORT，在没有调度器托管时手动运行。
+
+```bash
+# 服务端
+GPU="$IDLE_GPU_INDEX" PORT="$PORT" MODEL_DIR="$MODEL_DIR" VLLM_PYTHON="$VLLM_PYTHON" bash scripts/serve.sh
+# 评测端
+URL="http://127.0.0.1:$PORT/v1"
+python -m scripts.check_live --url "$URL"
+run_mode() {
+  python -m videox.run --benchmark "$BENCH" --mode "$1" --seed 42 --url "$URL" "${@:2}"
+}
+# 全新单卡队列首题验证，已有结果时请跳过冒烟循环
+for mode in notool react v3-lanes v3-fixed; do run_mode "$mode" --limit 1 || exit 1; done
+for mode in notool react v3-lanes v3-fixed; do run_mode "$mode" || exit 1; done
+```
+
+3. 多卡时按同样顺序给各空卡分配不同方法，四组首题全部通过后再续跑。首题计入正式结果。`--limit 1` 表示新增一道。续跑时使用原冻结目录和原命令，省略 limit。检查每题 JSON、protocol.json 和压缩轨迹，已落盘的空答案也跳过。服务故障暂停并复核未提交题，禁止重发已提交请求。只保留必要的分析数据。四组完成即回收服务。
+
+server128 的本地运维目录为数据盘下 vx，已有队列先查看该目录的 RUNBOOK.md 和 `tmux -L vx ls`。本节描述调度流程，本地队列脚本和评测产物均不入库。
