@@ -109,18 +109,21 @@ async def test_proposals_and_selected_history_only(mode, rig):
     result, t = await play(mode, url, tools, q)
     assert (result["turns"], result["calls"], result["answer"]) == (2, 2, "A")
     assert [i["name"] for i in t.get("tool_result")] == [duration(q)[0], extract(q)[0]]
-    for role in ("planner", "base", "N", "G", "S"):
+    for role in ("planner", "base", "G"):
         for body in m.bodies(role):
             assert all(
                 msg.get("content") is None or isinstance(msg["content"], str) for msg in body["messages"]
             )
             assert "base64," not in canonical(body)
+    assert "base64," not in canonical(m.bodies("S")[0])
+    assert "base64," in canonical(m.bodies("S")[-1])
+    assert "base64," not in canonical(t.events)
     assert len(m.bodies("base")) == 4 and len(m.bodies("S")) == 2
     assert len(m.bodies("N")) == len(m.bodies("G")) == 3
     assert len(set(b["prefix_sha256"] for b in t.get("base"))) == 1
     assert all("PRIVATE PLANNER" not in canonical(m.bodies(k)) for k in ("N", "G", "S", "base"))
     assert all("Unexecuted proposals" not in canonical(b) for b in m.bodies("base"))
-    assert len(json.loads(m.bodies("S")[-1]["messages"][1]["content"])["information"]) == 2
+    assert len(json.loads(m.bodies("S")[-1]["messages"][-1]["content"])["information"]) == 2
     assert not m.bodies("vlm")
     assert t.get("decision")[1]["route"] == "singleton"
     planners = m.bodies("planner")
@@ -165,8 +168,8 @@ async def test_history_filter_and_visual_failure(rig):
     assert r["turns"] == 4 and len(m.bodies("vlm")) == 2
     assert t.get("tool_result")[0]["feedback"]["response_truncated"]
     assert t.get("tool_result")[1]["feedback"]["empty_response"]
-    s = json.loads(m.bodies("S")[0]["messages"][1]["content"])
-    n = json.loads(m.bodies("N")[2]["messages"][1]["content"])
+    s = json.loads(m.bodies("S")[0]["messages"][-1]["content"])
+    n = json.loads(m.bodies("N")[2]["messages"][-1]["content"])
     g = json.loads(m.bodies("G")[2]["messages"][1]["content"])
     assert len(s["information"]) == 1 and "duration" in s["information"][0]["feedback"]
     assert n["information"] == []
@@ -423,12 +426,15 @@ async def test_partial_extract_only_actual_frames_and_report_all_errors(rig):
     m.scripts = [first] + no(5) + [calls(duration(q))] + no(5) + [answer()] + no(5)
     r, t = await play("v3-lanes", url, tools, q)
     assert r["answer"] == "A"
-    n = json.loads(m.bodies("N")[1]["messages"][1]["content"])
-    s = json.loads(m.bodies("S")[0]["messages"][1]["content"])
+    n = json.loads(m.bodies("N")[1]["messages"][-1]["content"])
+    s = json.loads(m.bodies("S")[0]["messages"][-1]["content"])
     g = json.loads(m.bodies("G")[1]["messages"][1]["content"])
     assert list(n)[-1] == "candidate" and n["candidate"]["tool_calls"][0]["name"] == "get_video_duration"
     assert g["history"][0]["status"] == "partial" and len(g["history"][0]["system"]["errors"]) == 2
     assert len(g["available_files"]) == 2 and q.video in g["available_files"]
+    assert m.bodies("N")[1]["messages"][1] == m.bodies("S")[0]["messages"][1]
+    assert m.bodies("N")[1]["messages"][1]["content"][1]["type"] == "image_url"
+    assert "base64" not in canonical(m.bodies("G"))
     assert n["information"][0] == s["information"][0]
     assert n["information"][0]["feedback"]["timestamps"] == [0.0]
     assert n["information"][0]["feedback"]["extracted_count"] == 1
@@ -474,3 +480,38 @@ async def test_bad_locate_and_crop(rig):
     r, t = await play("react", url, tools, q)
     assert r["answer"] == "A" and len(m.bodies("vlm")) == 1
     assert all(row["status"] == "error" for row in t.get("tool_result"))
+
+
+async def test_many_images_keep_all_text(rig):
+    m, url, tools, q = rig
+    first = calls(("extract_frame", dict(video_path=q.video, time_points=[0.1, 0.4, 2.3])))
+    m.scripts = [first] + no(5) + [calls(duration(q))] + no(5) + [answer()] + no(5)
+    _, t = await play("v3-lanes", url, tools, q)
+    for role in ("N", "S"):
+        message = m.bodies(role)[-1]["messages"]
+        assert "base64," not in canonical(message)
+        assert len(json.loads(message[-1]["content"])["information"][0]["feedback"]["output_paths"]) == 3
+    assert t.get("review_media")[-1]["reason"] == "image_limit"
+    assert json.loads(m.bodies("G")[-1]["messages"][-1]["content"])["history"][0]["status"] == "success"
+
+
+async def test_review_overflow_only_removes_media_before_inference(rig, monkeypatch):
+    from videox.wire import Wire
+
+    m, url, tools, q = rig
+    original = Wire.post
+
+    async def counted(self, path, data):
+        if path == "/tokenize" and "base64," in canonical(data):
+            return {"count": 65500}
+        return await original(self, path, data)
+
+    monkeypatch.setattr(Wire, "post", counted)
+    m.scripts = [calls(extract(q))] + no(5) + [answer()] + no(5)
+    _, t = await play("v3-lanes", url, tools, q)
+    assert len(m.bodies("S")) == 1
+    body = m.bodies("S")[0]
+    assert "base64," not in canonical(body) and body["max_tokens"] == 4096
+    assert json.loads(body["messages"][-1]["content"])["information"][0]["feedback"]["output_path"]
+    event = next(e for e in t.get("model") if e["role"] == "S")
+    assert event["image_count"] == 0 and event["image_context_overflow"] == 65500

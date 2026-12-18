@@ -90,7 +90,10 @@ generate_thumbnail_grid:
     before giving up.
 
     Pass the returned output_path as image_path to inspect_image with image_context=thumbnail_grid in a later
-    turn. Choose an interval giving at most 64 grid samples.'
+    turn. The timestamps array lists actual tiles in seconds, left to right then top to bottom.
+    Ask inspect_image for the matching tile number (starting at 1). Use timestamps[k-1] for tile k
+    as extract_frame.time_sec or in query_segment_detail.frame_timestamps. Never use the tile number
+    as seconds. Choose an interval giving at most 64 grid samples.'
   backend: script
   media_type: video
   input_schema:

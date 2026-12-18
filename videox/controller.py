@@ -17,6 +17,7 @@ from create_deep_agent import create_deep_agent
 
 from . import prompts as p
 from .common import BUILTINS, GRAPH_LIMIT, MODES, SYSTEM, TOOLS, canonical, digest
+from .evidence import prepare
 from .protocol import History, parse, response_message, reviewed, text, unpack
 from .services import invocation
 from .wire import Planner
@@ -177,10 +178,16 @@ class VideoController(AgentMiddleware):
 
     async def grade(self, candidates, history, remaining):
         records = []
+        images = []
+        if candidates:
+            images, meta = await asyncio.to_thread(prepare, history)
+            self.trace.emit("review_media", step=self.turns + 1, **meta)
         for i, c in enumerate(candidates):
             grades, errors = {}, {}
             for axis in axes(c.action):
-                messages = p.review_messages(axis, self.question, c.action, history, remaining, self.schemas)
+                messages = p.review_messages(
+                    axis, self.question, c.action, history, remaining, self.schemas, images
+                )
                 try:
                     grades[axis] = await self.wire.review(axis, messages, self.seed("review", i, axis))
                 except Exception as exc:

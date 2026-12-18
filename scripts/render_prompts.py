@@ -199,7 +199,7 @@ async def render():
                     n += 1
             front += """\n## 3. N、G、S 逐候选评审
 
-N、G 针对同一组两项独立工具调用。S 针对已有真实返回之后的单个答案。下方展示送给模型的完整 system、user 和 response_format。每轴单独一次，没有其他候选和其他评审的意见。仅将 user 中紧凑的 JSON 换行缩进。
+N、G 针对同一个工具候选。N、S 的附件来自已执行成功的工具，图片用占位符表示。S 针对已有真实返回之后的单个答案。下方展示送给模型的完整 system、user 和 response_format。每轴单独一次，没有其他候选和其他评审的意见。仅将 user 中紧凑的 JSON 换行缩进。
 """
             for axis, body in reviews.items():
                 front += section(f"{n:02d} · {axis} 的完整输入及输出 schema", request(body))

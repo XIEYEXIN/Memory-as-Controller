@@ -82,6 +82,23 @@ class Wire:
         )
         try:
             tokens = await self.post("/tokenize", budget_tokens(body))
+            if (
+                role in ("N", "S")
+                and tokens["count"] + body["max_tokens"] + MARGIN > MAX_CONTEXT
+                and len(body["messages"]) == 3
+                and isinstance(body["messages"][1]["content"], list)
+            ):
+                record["image_context_overflow"] = tokens["count"]
+                body = dict(body, messages=[body["messages"][0], body["messages"][-1]])
+                record["request_sha256"] = digest(body)
+                tokens = await self.post("/tokenize", budget_tokens(body))
+            if role in ("N", "G", "S"):
+                record["image_count"] = sum(
+                    part["type"] == "image_url"
+                    for m in body["messages"]
+                    if isinstance(m["content"], list)
+                    for part in m["content"]
+                )
             record["prompt_tokens"] = tokens["count"]
             if tokens["count"] + body["max_tokens"] + MARGIN > MAX_CONTEXT:
                 # Only an unsampled first proposal can ask the native middleware to summarize.
