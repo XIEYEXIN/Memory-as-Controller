@@ -1,0 +1,5 @@
+# Code origin
+
+The native VideoXAgent graph, utilities, tool servers, registry and prompt are based on the [go-agent-x/VideoXAgent source](https://github.com/go-agent-x/VideoXAgent/tree/c7076397fb89ef5819085e144ad8454dabe2430d), under [Apache License 2.0](LICENSE.VideoXAgent). The graph entry point create_deep_agent.py is the original file. The parent repository's LICENSE and SECURITY.md are retained from the SpatialClaw project. No SpatialClaw executor, models, evaluation data or media are included in this tree.
+
+This visual profile selects twelve functions. SYSTEM_PROMPT.md uses the archived visual-only adaptation. It omits recommendations for audio, external subtitles, scene captioning and standalone OCR. The YAML contracts clarify supported path handoff, defaults and resource limits. MCP request metadata scopes each call to a sample directory and a deterministic seed. The two visual model clients use one local Instruct request, validate its completion status and expose failures. The budget middleware uses immutable request overrides. The tool validator marks its own errors explicitly. Documentation and tests illustrate these modifications.

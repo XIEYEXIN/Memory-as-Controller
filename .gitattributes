@@ -1,0 +1,3 @@
+# These generated documents include the exact space before the original prompt's newline.
+docs/PROMPTS.md whitespace=-blank-at-eol
+docs/QWEN.md whitespace=-blank-at-eol

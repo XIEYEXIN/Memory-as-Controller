@@ -1,0 +1,129 @@
+# VideoXAgent visual profile. Selected native tools with clarified argument and output contracts.
+diff_two_frames:
+  description: 'Compare two image frames and compute visual differences. Returns pixel-level
+
+    difference metrics and changed regions.
+
+    Best for: detecting changes between two time points, before/after comparison.'
+  backend: script
+  media_type: image
+  input_schema:
+    type: object
+    properties:
+      image_path_a:
+        type: string
+        description: An absolute output_path returned by a completed image-producing call on an earlier turn.
+      image_path_b:
+        type: string
+        description: An absolute output_path returned by a completed image-producing call on an earlier turn.
+      ssim_threshold:
+        type: number
+        description: SSIM difference threshold (0-1), default 0.6
+        default: 0.6
+      min_region_area:
+        type: integer
+        description: Minimum region area in pixels to report, default 100
+        default: 100
+    required:
+    - image_path_a
+    - image_path_b
+    additionalProperties: false
+diff_video_timestamps:
+  description: 'Extract frames at two timestamps from a video and compute their visual difference.
+
+    Combines frame extraction + diff comparison in one call.'
+  backend: script
+  media_type: video
+  input_schema:
+    type: object
+    properties:
+      video_path:
+        type: string
+        description: Absolute path to the video file
+      time_a:
+        type: number
+        description: First timestamp in seconds
+      time_b:
+        type: number
+        description: Second timestamp in seconds
+      ssim_threshold:
+        type: number
+        description: SSIM difference threshold (0-1), default 0.6
+        default: 0.6
+      min_region_area:
+        type: integer
+        description: Minimum region area in pixels, default 100
+        default: 100
+    required:
+    - video_path
+    - time_a
+    - time_b
+    additionalProperties: false
+analyze_camera_motion:
+  description: 'Analyze camera motion patterns across a video segment. Detects and classifies
+
+    camera movement events including pan (left/right), tilt (up/down), zoom (in/out),
+
+    static, and tracking shots. Uses dense optical flow (Farneback) for motion analysis.
+
+    Best for: understanding cinematographic techniques, detecting camera behavior,
+
+    analyzing shot composition and movement patterns.'
+  backend: script
+  media_type: video
+  input_schema:
+    type: object
+    properties:
+      video_path:
+        type: string
+        description: Absolute path to the video file
+      start_time:
+        type: number
+        description: Start time in seconds (default 0)
+        default: 0
+      end_time:
+        type: number
+        description: 'End time in seconds (default: video end)'
+      sample_fps:
+        type: number
+        description: Frame sampling rate for analysis (default 2.0)
+        default: 2.0
+        exclusiveMinimum: 0
+      motion_threshold:
+        type: number
+        description: Motion magnitude threshold for static detection (default 5.0 pixels/frame)
+        default: 5.0
+    required:
+    - video_path
+    additionalProperties: false
+detect_camera_motion_type:
+  description: 'Detect the primary camera motion type between two specific timestamps.
+
+    A lightweight version of analyze_camera_motion for quick single-pair analysis.
+
+    Returns motion type (static, pan_left, pan_right, tilt_up, tilt_down,
+
+    zoom_in, zoom_out, tracking, complex) with confidence score.'
+  backend: script
+  media_type: video
+  input_schema:
+    type: object
+    properties:
+      video_path:
+        type: string
+        description: Absolute path to the video file
+      time_a:
+        type: number
+        description: First timestamp in seconds
+      time_b:
+        type: number
+        description: Second timestamp in seconds
+      motion_threshold:
+        type: number
+        description: Motion magnitude threshold for static detection (default 5.0)
+        default: 5.0
+    required:
+    - video_path
+    - time_a
+    - time_b
+    additionalProperties: false

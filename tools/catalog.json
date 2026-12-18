@@ -1,0 +1,87 @@
+{
+  "version": 1,
+  "services": {
+    "video-duration": {
+      "category": "media",
+      "profile": "base",
+      "entrypoint": "tools/media/video-duration-mcp/server.py",
+      "tools": [
+        "get_video_duration"
+      ]
+    },
+    "frame-extract": {
+      "category": "media",
+      "profile": "base",
+      "entrypoint": "tools/media/frame-extract-mcp/server.py",
+      "tools": [
+        "extract_frame"
+      ]
+    },
+    "spatial-crop": {
+      "category": "media",
+      "profile": "base",
+      "entrypoint": "tools/media/spatial-crop-mcp/server.py",
+      "tools": [
+        "spatial_crop"
+      ]
+    },
+    "concat-images": {
+      "category": "media",
+      "profile": "base",
+      "entrypoint": "tools/media/concat-images-mcp/server.py",
+      "tools": [
+        "concat_images"
+      ]
+    },
+    "thumbnail-navigator": {
+      "category": "media",
+      "profile": "base",
+      "entrypoint": "tools/media/thumbnail-navigator-mcp/server.py",
+      "tools": [
+        "generate_thumbnail_grid"
+      ]
+    },
+    "inspect-image": {
+      "category": "vision",
+      "profile": "base",
+      "entrypoint": "tools/vision/inspect-image-mcp/server.py",
+      "tools": [
+        "inspect_image"
+      ]
+    },
+    "frame-diff": {
+      "category": "motion",
+      "profile": "base",
+      "entrypoint": "tools/motion/frame-diff-mcp/server.py",
+      "tools": [
+        "diff_two_frames",
+        "diff_video_timestamps"
+      ]
+    },
+    "camera-motion": {
+      "category": "motion",
+      "profile": "base",
+      "entrypoint": "tools/motion/camera-motion-mcp/server.py",
+      "tools": [
+        "analyze_camera_motion",
+        "detect_camera_motion_type"
+      ]
+    },
+    "scene-change": {
+      "category": "temporal",
+      "profile": "base",
+      "entrypoint": "tools/temporal/scene-change-mcp/server.py",
+      "tools": [
+        "scene_change_detect"
+      ]
+    },
+    "vlm-query-sequence": {
+      "category": "composite",
+      "profile": "base",
+      "entrypoint": "tools/composite/vlm-query-sequence-mcp/server.py",
+      "tools": [
+        "query_segment_detail"
+      ]
+    }
+  }
+}

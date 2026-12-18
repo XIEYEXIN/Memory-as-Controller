@@ -1,0 +1,2 @@
+# VideoXAgent visual profile uses a single locked environment.
+-r ../../../requirements.lock

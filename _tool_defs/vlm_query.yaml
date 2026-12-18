@@ -1,0 +1,73 @@
+# VideoXAgent visual profile. Selected native tools with clarified argument and output contracts.
+inspect_image:
+  description: "Ask a VLM about one provided image file.\nThe image may be an extracted video frame, a thumbnail\
+    \ grid, or a concat_images composite; \nset image_context when the image type is known so the VLM interprets\
+    \ it correctly.\nBest for: still-image visual QA, checking one extracted frame, \nreviewing a thumbnail/contact-sheet\
+    \ grid, and verifying another tool's visual result."
+  backend: vlm
+  media_type: image
+  input_schema:
+    type: object
+    properties:
+      image_path:
+        type: string
+        description: An absolute output_path returned by a completed image-producing call on an earlier turn.
+      query:
+        type: string
+        description: Question or instruction about the image
+      image_context:
+        type: string
+        default: unknown
+        enum:
+        - single_image
+        - composite_grid
+        - thumbnail_grid
+        - unknown
+        description: 'Set when known: single_image for a normal image/frame, thumbnail_grid for generate_thumbnail_grid
+          output, composite_grid for concat_images output, otherwise unknown.'
+    required:
+    - image_path
+    - query
+    additionalProperties: false
+query_segment_detail:
+  description: 'Ask a VLM about a video segment with specific start_time and end_time, and explicitly choose
+    how to sample frames for the VLM, providing either num_frames or frame_timestamps.
+
+    Returns the VLM response and actual sampled timestamps. Only the sampled frames are visible. Subtitles
+    and audio are disabled.'
+  backend: vlm
+  media_type: video
+  input_schema:
+    type: object
+    properties:
+      video_path:
+        type: string
+        description: Absolute path to the video file
+      query:
+        type: string
+        description: The question to ask the VLM about this interval
+      start_time:
+        type: number
+        description: Start time in seconds.
+        default: 0
+      end_time:
+        type: number
+        description: End time in seconds.
+      num_frames:
+        type: integer
+        minimum: 1
+        maximum: 32
+        description: Number of uniform samples across the time range (1 to 32).
+      frame_timestamps:
+        type: array
+        maxItems: 32
+        items:
+          type: number
+          minimum: 0
+        description: Advanced sampling control; use only when exact timestamps are already known. Overrides
+          num_frames.
+        minItems: 1
+    required:
+    - video_path
+    - query
+    additionalProperties: false

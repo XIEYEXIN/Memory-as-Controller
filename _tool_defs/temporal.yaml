@@ -1,0 +1,34 @@
+# VideoXAgent visual profile. Selected native tools with clarified argument and output contracts.
+scene_change_detect:
+  description: 'Detect scene changes (shot boundaries) in a video using visual difference analysis.
+
+    Returns timestamps where significant visual transitions occur.
+
+    Best for: finding shot boundaries, scene cuts, transition points.'
+  backend: script
+  media_type: video
+  input_schema:
+    type: object
+    properties:
+      video_path:
+        type: string
+        description: Absolute path to the video file
+      threshold:
+        type: number
+        description: Scene change detection threshold (default 27.0, higher = fewer detections)
+        default: 27.0
+      start_time:
+        type: number
+        description: Start time in seconds (default 0)
+        default: 0
+      end_time:
+        type: number
+        description: 'End time in seconds (default: video end)'
+      max_scenes:
+        type: integer
+        description: Maximum number of scenes to return (default 100). When raw detections exceed this, adjacent
+          short scenes are merged. Use smaller values for long/fast-cut videos.
+        default: 100
+    required:
+    - video_path
+    additionalProperties: false
