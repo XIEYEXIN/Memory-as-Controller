@@ -538,3 +538,156 @@ async def test_evidence_limits_by_action_turn(rig):
         assert sum(part["type"] == "image_url" for part in parts) == 3
         assert [row["turn"] for row in json.loads(msgs[-1]["content"])["information"]][:5] == [1, 1, 2, 2, 3]
     assert "base64," not in canonical(trace.events)
+
+
+@pytest.mark.parametrize("mode", ["react", "v3-lanes", "v3-fixed"])
+async def test_context_limit_uses_one_fresh_notool(mode, rig, monkeypatch):
+    from videox.wire import Wire
+
+    m, url, tools, q = rig
+    original = Wire.post
+
+    async def over(self, path, body):
+        if path == "/tokenize" and body.get("tools"):
+            return {"count": 71027}
+        return await original(self, path, body)
+
+    monkeypatch.setattr(Wire, "post", over)
+    m.vision = [(dict(content="Answer: B"), "stop")]
+    r, t = await play(mode, url, tools, q, seed=43)
+    assert r["answer"] == "B" and r["fallback"] == "notool" and not r["forced"]
+    assert "71027 + 10000 + 256 > 65536" in r["fallback_reason"]
+    assert len(t.get("fallback_start")) == len(t.get("fallback_end")) == 1
+    [body] = m.bodies("vlm")
+    assert body["seed"] == q.seed(43, 1, "planner", 0) and body["temperature"] == 0.1
+    assert not body.get("tools") and body["max_tokens"] == 10000
+    [user] = body["messages"]
+    assert user["role"] == "user" and sum(x["type"] == "image_url" for x in user["content"]) == 4
+
+
+@pytest.mark.parametrize("failure", ["summary_input", "summary_output", "after_summary"])
+async def test_limit_after_tools_preserves_effort_and_feedback(rig, monkeypatch, failure):
+    from deepagents.middleware.summarization import SummarizationMiddleware
+
+    import create_deep_agent as module
+    from videox.wire import Wire
+
+    def short(model, backend):
+        return SummarizationMiddleware(
+            model=model,
+            backend=backend,
+            trigger=("messages", 5),
+            keep=("messages", 2),
+            trim_tokens_to_summarize=None,
+        )
+
+    monkeypatch.setattr(module, "create_summarization_middleware", short)
+    m, url, tools, q = rig
+    original = Wire.post
+
+    async def limited(self, path, body):
+        if (
+            path == "/tokenize"
+            and self.summary_count
+            and not isinstance(body["messages"][-1]["content"], list)
+        ):
+            if failure == "summary_input" or (failure == "after_summary" and body.get("tools")):
+                return {"count": 82605}
+        result = await original(self, path, body)
+        if path == "/v1/chat/completions" and failure == "summary_output" and body["max_tokens"] == 2048:
+            result["choices"][0]["finish_reason"] = "length"
+        return result
+
+    monkeypatch.setattr(Wire, "post", limited)
+    m.scripts = [calls(duration(q)), calls(extract(q))]
+    m.vision = [(dict(content="Answer: C"), "stop")]
+    r, t = await play("react", url, tools, q)
+    assert r["answer"] == "C" and r["fallback"] == "notool"
+    assert r["turns"] == r["calls"] == r["groups"] == len(t.get("tool_result")) == 2
+    assert len(t.get("summary")) == int(failure == "after_summary")
+    [body] = m.bodies("vlm")
+    assert len(body["messages"]) == 1 and "extract_frame" not in canonical(body)
+
+
+@pytest.mark.parametrize("failure", ["limit", "unavailable", "invalid"])
+async def test_failed_fallback_is_terminal(rig, monkeypatch, failure):
+    from videox.wire import LengthLimit, Wire
+
+    m, url, tools, q = rig
+    requests = []
+    original = Wire.complete
+
+    async def fail(self, body, role):
+        requests.append(role)
+        if role != "notool" or failure == "limit":
+            raise LengthLimit("oversize")
+        if failure == "unavailable":
+            raise ServiceFault("offline")
+        return await original(self, body, role)
+
+    monkeypatch.setattr(Wire, "complete", fail)
+    r, t = await play("v3-fixed", url, tools, q)
+    assert r["answer"] is None and r["fallback"] == "notool"
+    assert requests.count("notool") == len(t.get("fallback_end")) == 1
+
+
+@pytest.mark.parametrize("saved", [None, "A"])
+async def test_resume_after_fallback_started(tmp_path, rig, saved):
+    from videox.common import Trace
+    from videox.run import Case, recover_fallback
+
+    _, _, _, q = rig
+    trace = Trace(tmp_path / "traces" / "000-1.jsonl.gz")
+    trace.emit("begin", qid=q.qid, protocol="sig")
+    counts = dict(turns=29, groups=29, calls=31, repairs=1, invalids=0, forced=False)
+    trace.emit("fallback_start", counts=counts, reason="context overflow")
+    if saved:
+        trace.emit("direct", answer=saved, content="A")
+    case = Case(q, "A")
+    with pytest.raises(RuntimeError, match="protocol"):
+        recover_fallback(tmp_path, 0, case, "wrong")
+    result = recover_fallback(tmp_path, 0, case, "sig")
+    assert result["answer"] == saved and result["correct"] == bool(saved)
+    assert result["turns"] == 29 and result["calls"] == 31
+    assert result["fallback"] == "notool" and bool(result["fallback_error"]) == (not saved)
+
+
+async def test_failed_fallback_records_zero_and_advances(monkeypatch, tmp_path, rig):
+    from contextlib import asynccontextmanager
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from videox import run as app
+    from videox.wire import LengthLimit, Wire
+
+    m, url, tools, q = rig
+    first = app.Case(q, "A")
+    second = app.Case(replace(q, qid="q2"), "A")
+    original = Wire.complete
+
+    @asynccontextmanager
+    async def reuse(*args):
+        yield tools
+
+    async def overflow(self, body, role):
+        if self.question.qid == q.qid and role == "planner":
+            raise LengthLimit("context exhausted")
+        return await original(self, body, role)
+
+    m.scripts = [answer()]
+    m.vision = [(dict(content="Answer: A"), "length")]
+    monkeypatch.setattr(Wire, "complete", overflow)
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+    monkeypatch.setattr(app, "source_hash", lambda: "test")
+    monkeypatch.setattr(app, "cohort", lambda _: [first, second])
+    monkeypatch.setattr(app, "services", reuse)
+    args = SimpleNamespace(url=url, benchmark="lvbench", mode="react", check=False, seed=44, limit=None)
+    await app.run(args)
+    await app.run(args)
+    dest = tmp_path / "results" / MODEL / "lvbench" / "react" / "seed-44"
+    summary = json.loads((dest / "summary.json").read_text())
+    assert summary["n"] == 2 and summary["correct"] == 1
+    assert summary["length_fallbacks"] == 1 and summary["length_fallback_correct"] == 0
+    assert json.loads((dest / "000.json").read_text())["answer"] is None
+    assert json.loads((dest / "001.json").read_text())["answer"] == "A"
+    assert len(m.bodies("vlm")) == len(m.bodies("planner")) == 1

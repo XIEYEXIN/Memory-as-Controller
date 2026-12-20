@@ -9,6 +9,7 @@ from pathlib import Path
 from deepagents.backends.filesystem import FilesystemBackend
 from jsonschema import Draft202012Validator
 from langchain.agents.middleware.types import AgentMiddleware, ExtendedModelResponse, ModelResponse
+from langchain_core.exceptions import ContextOverflowError
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.utils.function_calling import convert_to_openai_tool
 from langgraph.types import Command
@@ -18,9 +19,10 @@ from create_deep_agent import create_deep_agent
 from . import prompts as p
 from .common import BUILTINS, GRAPH_LIMIT, MODES, SYSTEM, TOOLS, canonical, digest
 from .evidence import prepare
+from .notool import direct
 from .protocol import History, parse, response_message, reviewed, text, unpack
 from .services import invocation
-from .wire import Planner
+from .wire import LengthLimit, Planner
 
 BETA = 2.0
 MAX_SLOTS = 6
@@ -99,6 +101,7 @@ class VideoController(AgentMiddleware):
         self.answer = None
         self.forced = False
         self.current = None
+        self.completed_tools = {}
 
     def seed(self, *parts):
         return self.question.seed(self.master, self.turns + 1, *parts)
@@ -119,10 +122,9 @@ class VideoController(AgentMiddleware):
             data = unpack(msg)
             if data.get("error") or data.get("success") is False:
                 msg = msg.model_copy(update={"status": "error"})
-            return msg
         except Exception as exc:
             reason = f"{type(exc).__name__}: {str(exc)[:500]}"
-            return ToolMessage(
+            msg = ToolMessage(
                 content=canonical(dict(success=False, error=reason)),
                 status="error",
                 tool_call_id=call["id"],
@@ -138,6 +140,19 @@ class VideoController(AgentMiddleware):
                 seed=seed,
                 elapsed=time.monotonic() - started,
             )
+
+        self.completed_tools[step, rank] = msg
+        return msg
+
+    def counts(self):
+        return dict(
+            turns=self.turns,
+            groups=self.groups,
+            calls=self.calls,
+            invalids=self.invalids,
+            repairs=self.repairs,
+            forced=self.forced,
+        )
 
     def commit(self, candidate, history, grades, route, selected=None):
         message = response_message(candidate.response)
@@ -316,6 +331,30 @@ class VideoController(AgentMiddleware):
         return self.commit(repaired, history, {}, "repair")
 
 
+def log_tools(trace, results):
+    for m in results:
+        trace.emit("tool_result", call_id=m.tool_call_id, name=m.name, status=m.status, feedback=unpack(m))
+
+
+async def length_fallback(controller, exc):
+    """Only reached when the graph cannot continue after native context handling."""
+    wire = controller.wire
+    reason = f"{type(exc).__name__}: {str(exc)[:380]}"
+    counts = controller.counts()
+    wire.trace.emit("fallback_start", reason=reason, counts=counts)
+    error = None
+    try:
+        # direct builds a single fresh user message and uses the standalone no-tool seed.
+        answer = (await direct(wire))["answer"]
+        if answer is None:
+            error = "No valid no-tool answer"
+    except Exception as failure:
+        answer = None
+        error = f"{type(failure).__name__}: {str(failure)[:380]}"
+    wire.trace.emit("fallback_end", answer=answer, error=error)
+    return dict(**counts, answer=answer, fallback="notool", fallback_reason=reason, fallback_error=error)
+
+
 async def execute(mode, wire, tools, limit=GRAPH_LIMIT):
     controller = VideoController(mode, wire, tools)
     with tempfile.TemporaryDirectory(prefix="videox-summary-") as store:
@@ -331,22 +370,15 @@ async def execute(mode, wire, tools, limit=GRAPH_LIMIT):
         )
         q = wire.question
         config = {"recursion_limit": limit, "configurable": {"thread_id": directory(q, wire.master)}}
-        state = await graph.ainvoke({"messages": [HumanMessage(content=q.prompt())]}, config=config)
+        try:
+            state = await graph.ainvoke({"messages": [HumanMessage(content=q.prompt())]}, config=config)
+        except (ContextOverflowError, LengthLimit) as exc:
+            log_tools(wire.trace, (controller.completed_tools[k] for k in sorted(controller.completed_tools)))
+            return await length_fallback(controller, exc)
     results = [m for m in state["messages"] if isinstance(m, ToolMessage)]
     if len(results) != controller.calls:
         raise RuntimeError("Missing or unexpected tool results in graph history")
-    for m in results:
-        wire.trace.emit(
-            "tool_result", call_id=m.tool_call_id, name=m.name, status=m.status, feedback=unpack(m)
-        )
+    log_tools(wire.trace, results)
     if not controller.answer and not controller.forced:
         raise RuntimeError("Unexpected native graph termination")
-    return dict(
-        answer=controller.answer,
-        turns=controller.turns,
-        groups=controller.groups,
-        calls=controller.calls,
-        invalids=controller.invalids,
-        repairs=controller.repairs,
-        forced=controller.forced,
-    )
+    return dict(answer=controller.answer, **controller.counts())

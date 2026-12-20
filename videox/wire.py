@@ -21,6 +21,10 @@ class ServiceFault(RuntimeError):
     """Model or scoring infrastructure failed. Never convert this to a guess."""
 
 
+class LengthLimit(ServiceFault):
+    """A verified token limit blocked a required request or truncated the summary."""
+
+
 def local_endpoint(url):
     parts = urlsplit(url)
     if (
@@ -102,7 +106,7 @@ class Wire:
             record["prompt_tokens"] = tokens["count"]
             if tokens["count"] + body["max_tokens"] + MARGIN > MAX_CONTEXT:
                 # Only an unsampled first proposal can ask the native middleware to summarize.
-                fault = ContextOverflowError if role in ("planner", "anchor", "forced") else ServiceFault
+                fault = ContextOverflowError if role in ("planner", "anchor", "forced") else LengthLimit
                 raise fault(f"{role}: {tokens['count']} + {body['max_tokens']} + {MARGIN} > {MAX_CONTEXT}")
             output = await self.post("/v1/chat/completions", body)
             record["usage"] = output.get("usage", {})
@@ -237,6 +241,8 @@ class Planner(ChatOpenAI):
         result = await self.wire.complete(body, role)
         if role == "summary":
             c = result["choices"][0]
+            if c.get("finish_reason") == "length":
+                raise LengthLimit(f"summary: finish_reason=length at {SUMMARY_OUTPUT} tokens")
             if c.get("finish_reason") != "stop" or not (c["message"].get("content") or "").strip():
                 raise ServiceFault("Summary failed or truncated")
             self.wire.trace.emit("summary", content=c["message"]["content"])

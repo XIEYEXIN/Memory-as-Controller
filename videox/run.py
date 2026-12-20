@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import fcntl
+import gzip
 import hashlib
 import json
 import shutil
@@ -121,6 +122,46 @@ async def preflight(url, tools):
         return dict(vllm=version["version"], model=MODEL, tools_sha256=digest(schemas))
 
 
+def recover_fallback(folder, index, case, signature):
+    """A crash after fallback_start must never cause a second generation."""
+    path = max((folder / "traces").glob(f"{index:03d}-*.jsonl.gz"), default=None)
+    if path is None:
+        return None
+    start = result = None
+    with gzip.open(path, "rt", encoding="utf-8") as stream:
+        first = next(stream, None)
+        if first is None:
+            return None
+        begin = last = json.loads(first)
+        if begin.get("qid") != case.public.qid or begin.get("protocol") != signature:
+            raise RuntimeError("Uncommitted trace does not match protocol")
+        for line in stream:
+            last = json.loads(line)
+            if last["event"] == "fallback_start":
+                start = last
+            elif start and last["event"] in ("direct", "fallback_end"):
+                result = last
+    if start is None:
+        return None
+    answer = result["answer"] if result else None
+    error = result.get("error") if result else "Interrupted during no-tool fallback"
+    if last["event"] != "ended":
+        Trace(path).emit("ended", answer=answer, forced=start["counts"]["forced"], recovered=True)
+    return dict(
+        **start["counts"],
+        qid=case.public.qid,
+        protocol=signature,
+        answer=answer,
+        correct=answer == case.target,
+        fallback="notool",
+        fallback_reason=start["reason"],
+        fallback_error=error,
+        recovered=True,
+        elapsed=last["time"] - begin["time"],
+        trace=str(path.relative_to(folder)),
+    )
+
+
 async def run(args):
     cases = cohort(ROOT / "data" / "crossbench" / args.benchmark)
     if args.check:
@@ -159,6 +200,13 @@ async def run(args):
                     continue
                 if args.limit and completed >= args.limit:
                     continue
+                if tools is not None:
+                    recovered = recover_fallback(folder, i, case, digest(meta))
+                    if recovered is not None:
+                        write_json(output, recovered)
+                        records.append(recovered)
+                        completed += 1
+                        continue
                 trace = Trace(folder / "traces" / f"{i:03d}-{time.time_ns()}.jsonl.gz")
                 trace.emit("begin", qid=q.qid, protocol=digest(meta))
                 service = Wire(url, trace, q, args.seed)
@@ -200,6 +248,8 @@ async def run(args):
                 n=len(records),
                 target=len(cases),
                 missing_answers=sum(r["answer"] is None for r in records),
+                length_fallbacks=sum(r.get("fallback") == "notool" for r in records),
+                length_fallback_correct=sum(r["correct"] for r in records if r.get("fallback") == "notool"),
             )
             write_json(folder / "summary.json", summary)
             print(canonical(summary))
